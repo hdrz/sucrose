@@ -3,19 +3,19 @@
 Guidance for AI coding agents (and humans) working on this repository.
 Read this file completely before making changes.
 
-<!-- Starter kit from Milestones DB (2026-12). Fill in the
-     TODO lines, then delete this comment. -->
-
 ## Project
 
-**sucrose** – TODO: one sentence on what it does and for whom.
-- Requirements: `docs/spec.*` (background, not the final word). Where it conflicts with
-  `docs/design.md`, **the design wins**: it records the decisions agreed with the
-  maintainer.
-- Design: `docs/design.md`. Roadmap and progress: `.claude/tasks/`.
-- Lessons carried over from an earlier project of the same kind: `docs/LESSONS.md`.
-- A single static Go binary running as a **CGI program under lighttpd**, with a single
-  **SQLite** file for storage. Few users. TODO: expected volume.
+**sucrose** – a small, Nightscout-compatible server for one person's diabetes data. It
+receives glucose, insulin, carbs and device status from the producer (AAPS on the
+phone), serves them to followers (AAPS in follower mode, xDrip+ in Nightscout-follower
+mode), and shows graphs and trends on a web page.
+- Design: `docs/design.md` (decisions agreed with the maintainer; it wins over anything
+  else). Roadmap and progress: `.claude/tasks/`.
+- The API contract sucrose implements: `docs/nightscout-api-v3.md`.
+- Lessons carried over from an earlier project: `docs/LESSONS.md`.
+- A single static Go binary, `sucrose serve`, running as a systemd service **behind
+  Caddy** (HTTPS + reverse proxy), with a single **SQLite** file for storage.
+  One person's data, a handful of clients. Volume: about 700 documents a day.
 
 ## The maintainer
 
@@ -24,7 +24,8 @@ The maintainer knows C and Object Pascal well and is **new to Go**. So:
 - Avoid generics, reflection, struct-tag magic, goroutines/channels, and deep interface
   hierarchies unless there is a concrete need. Explain the need when you add one.
 - Add a short comment when using an idiom a C or Pascal programmer may not know
-  (`defer`, `errors.Is`, `context`, closures over loop variables, `embed`).
+  (`defer`, `errors.Is`, `context`, closures over loop variables, `embed`, goroutines,
+  mutexes).
 - In PR descriptions and chat, briefly explain any new Go concept the change introduces.
 
 How the maintainer likes to work (agreed on the earlier project):
@@ -43,12 +44,15 @@ How the maintainer likes to work (agreed on the earlier project):
 
 1. **Single static binary**: build with `CGO_ENABLED=0`. No cgo, no shared libraries, no
    runtime files: templates, static assets and migrations are embedded with `embed`.
-2. **CGI model**: each request is a fresh process. No background goroutines that outlive
-   the request, no in-memory caches or sessions. Process start-up plus a typical request
-   must stay fast (target < 50 ms). Do no heavy work at start-up beyond opening the DB
-   and checking migrations. (The dev server may use a goroutine for a clean shutdown.)
-3. **One `http.Handler`** serves both CGI (`net/http/cgi`) and the local dev server.
-   Never write code that only works in one mode.
+2. **One long-running process** (`sucrose serve`) behind Caddy. It listens on loopback
+   only (`127.0.0.1`), never on a public address; Caddy does TLS. It shuts down cleanly
+   on SIGTERM / Ctrl-C (stop accepting, close sockets, close the DB). The dev server is
+   the same command.
+3. **One `http.Handler`** serves the API, the websocket push channel and the web pages.
+   Goroutines exist only where the server needs them: `net/http` runs each request in
+   its own goroutine, and the push hub runs one reader and one writer per socket. Shared
+   state (the push hub's subscriber list) is guarded by a mutex. No other background
+   goroutines.
 4. **SQLite** via `modernc.org/sqlite` only. The DB file lives on local disk. Never
    suggest or configure a network filesystem path.
 5. **Schema changes only through new numbered migrations** (`PRAGMA user_version`).
@@ -56,11 +60,16 @@ How the maintainer likes to work (agreed on the earlier project):
    *Until the first deployment* (the maintainer says when; recorded in
    `.claude/tasks/`), there is no data to keep: edit `0001_init.sql` directly and
    start from a fresh database instead of piling up migrations.
-6. **Audit everything**: every create, update and delete writes an `audit_log` row
-   **in the same transaction** as the change.
-7. **No network access at runtime**: no CDNs, external fonts or analytics. Everything is
-   embedded.
-8. **UI is English only**. TODO: change if this app needs another language.
+6. **Audit changes**: every update, patch and delete (all collections, from any client)
+   and every admin action (users, subjects, secrets) writes an `audit_log` row with
+   before/after JSON **in the same transaction** as the change. Creates are not
+   audited: the document's own `srvCreated` and `subject` record when and who.
+7. **No outgoing network calls**: sucrose only answers requests. No CDNs, external fonts
+   or analytics. Everything the web page needs is embedded.
+8. **Client compatibility first**: the API must behave like Nightscout's for the calls
+   AAPS and xDrip+ make (`docs/nightscout-api-v3.md`). When unsure how Nightscout
+   behaves, check its source; do not guess.
+9. **UI is English only**.
 
 ## Dependencies
 
@@ -68,8 +77,10 @@ Allowed without asking:
 - Go standard library
 - `modernc.org/sqlite` – database driver
 - `golang.org/x/crypto/bcrypt` – password hashing
-- TODO: add any others the maintainer approves (earlier project also used
-  `golang.org/x/text/unicode/bidi`, `github.com/xuri/excelize/v2`, `github.com/go-pdf/fpdf`)
+
+Pending the maintainer's approval (ask in the PR that needs it):
+- a WebSocket library (`github.com/coder/websocket` suggested) – push channel
+- a plot library for the web page (uPlot suggested), embedded
 
 **Any other dependency (Go module or JS library) requires the maintainer's approval
 first.** No web frameworks, ORMs, router libraries, CSS frameworks or JS frameworks.
@@ -77,39 +88,46 @@ Front-end code is plain HTML and CSS plus a small amount of plain JavaScript.
 
 ## Security rules
 
-- Authentication is lighttpd basic auth: identity is `REMOTE_USER`. If it is empty,
-  respond `401`; never fall back to a default user. The dev server takes the user from
-  an explicit flag, never silently.
-- Authorization is checked **on the server** for every state-changing request. A check
-  that only happens in JS is not a check. TODO: the app's permission rule.
-- State changes only on `POST`, with a same-origin check
+- **API clients** (AAPS, xDrip+) authenticate with:
+  - a JWT from `/api/v2/authorization/request/<accessToken>` sent as
+    `Authorization: Bearer` (API v3), or the access token in the socket `subscribe`;
+  - the `api-secret` header (SHA-1 hex of the API secret) for the read-only v1 subset.
+  Missing or bad credentials → `401`; valid but without permission → `403`.
+- **Web pages** use sucrose's own basic auth (users table, bcrypt). No default user.
+- Authorization is checked **on the server** for every request, per collection and
+  operation (`api:<collection>:<read|create|update|delete|admin>`).
+- Web-page state changes only on `POST`, with a same-origin check
   (`http.NewCrossOriginProtection`, Go 1.25+).
-- SQL: **parameterized queries only**; never build SQL with string concatenation from input.
-- HTML: render with `html/template` only; never `template.HTML` on user data.
-- Uploads (if any): enforce size limits (`http.MaxBytesReader`), sniff the content type
-  and accept only an allow-list; serve with the stored, verified MIME type and
-  `X-Content-Type-Options: nosniff`.
-- Passwords: bcrypt hashes only. Never log passwords or put them in URLs, errors or
-  the audit log.
+- SQL: **parameterized queries only**; never build SQL with string concatenation from
+  input. JSON paths in filters are validated (`[A-Za-z0-9_.]`) and passed as parameters.
+- HTML: render with `html/template` only; never `template.HTML` on user data. Stored
+  documents are untrusted input.
+- Limit request body sizes (`http.MaxBytesReader`).
+- Secrets: bcrypt for passwords; access tokens, the JWT key and the API secret hash
+  live in SQLite. Never log them or put them in error messages or the audit log.
+  Secrets are set from the shell by reading **stdin**, never argv.
 - Never commit secrets, real data or `.db` files.
 
 ## Code layout (target)
 
 ```
-cmd/sucrose/         main: CGI vs dev-server switch, subcommands (backup, …)
-internal/app/        HTTP handlers, routing, templates (embedded)
-internal/store/      SQLite access, migrations (embedded), transactions
+cmd/sucrose/         main: serve, user add, subject add, set-secret, backup
+internal/app/        web pages, templates (embedded)
+internal/nsapi/      /api/v3, /api/v2/authorization/request, /api/v1 subset
+internal/push/       push hub + Socket.IO v4 server (/storage)
+internal/auth/       users, subjects, permissions, JWT, api-secret
+internal/store/      SQLite access, migrations (embedded), transactions, audit
 web/                 templates, CSS, JS (embedded into the binary)
-deploy/              lighttpd sample config, cron example
-docs/                spec, design, lessons
+deploy/              Caddyfile and systemd samples
+docs/                design, API contract, lessons
 ```
-Keep `store` free of HTTP concerns, and keep `app` free of SQL.
+Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of SQL.
 
 ## Workflow
 
 - **TDD**: red, green, refactor, one behaviour at a time. Test behaviour through public
   APIs (`httptest` for handlers, a temporary SQLite file for the store, the real binary
-  run as CGI / dev server in `cmd/` tests), not internals.
+  started as `serve` in `cmd/` tests), not internals.
 - **Before every commit**, in this order, all must pass:
   ```
   gofmt -l .            # must print nothing
@@ -138,8 +156,8 @@ Stop and ask before you:
 - add a dependency, or change the language, driver or web server;
 - change the data model beyond what `docs/design.md` describes, or change permissions;
 - delete or rewrite existing migrations, tests or docs;
-- touch anything outside this repository (system config, a real lighttpd setup, real DB
-  files, the shell profile);
+- touch anything outside this repository (system config, a real Caddy or systemd
+  setup, real DB files, the shell profile);
 - push, open or merge PRs, or rewrite git history — **except**: after the maintainer
   says "merge", push `main` to origin without asking again;
 - widen a task's scope beyond its roadmap item (note the idea in the task file instead).
