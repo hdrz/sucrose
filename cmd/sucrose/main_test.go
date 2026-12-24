@@ -126,6 +126,32 @@ func TestServeWithoutDevUserAsksForLogin(t *testing.T) {
 	}
 }
 
+// runSucrose runs the binary to completion and returns its exit code and stderr.
+func runSucrose(t *testing.T, args ...string) (int, string) {
+	t.Helper()
+	cmd := exec.Command(binary, args...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	done := make(chan struct{})
+	go func() { cmd.Run(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		cmd.Process.Kill()
+		t.Fatalf("sucrose %v did not exit", args)
+	}
+	return cmd.ProcessState.ExitCode(), stderr.String()
+}
+
+func TestServeRefusesNonLoopbackAddress(t *testing.T) {
+	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:8080", "example.org:80"} {
+		code, stderr := runSucrose(t, "serve", "-addr", addr)
+		if code == 0 || !strings.Contains(stderr, "loopback") {
+			t.Errorf("serve -addr %s: exit %d, stderr %q; want failure mentioning loopback", addr, code, stderr)
+		}
+	}
+}
+
 // unixClient returns an HTTP client that connects to the Unix socket at path,
 // whatever host name the URL contains.
 func unixClient(path string) *http.Client {

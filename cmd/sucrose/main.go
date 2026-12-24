@@ -50,7 +50,7 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	ln, err := net.Listen("tcp", *addr)
+	ln, err := listen(*addr)
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1
@@ -93,4 +93,20 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 	return 0
+}
+
+// listen opens the listening socket for addr. A TCP address must be on the
+// loopback interface (127.0.0.1, ::1 or localhost): sucrose never faces the
+// network directly, Caddy does.
+func listen(addr string) (net.Listener, error) {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ip := net.ParseIP(host)
+	loopback := host == "localhost" || (ip != nil && ip.IsLoopback())
+	if !loopback {
+		return nil, fmt.Errorf("-addr %s: only a loopback address (127.0.0.1, ::1, localhost) is allowed", addr)
+	}
+	return net.Listen("tcp", addr)
 }
