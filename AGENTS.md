@@ -56,7 +56,7 @@ How the maintainer likes to work (agreed on the earlier project):
 3. **One `http.Handler`** serves the API, the websocket push channel and the web pages.
    Goroutines exist only where the server needs them: `net/http` runs each request in
    its own goroutine, and the push hub runs one reader and one writer per socket. Shared
-   state (the push hub's subscriber list) is guarded by a mutex. No other background
+   state (the push hub's subscriber list, the login cache) is guarded by a mutex. No other background
    goroutines.
 4. **SQLite** via `modernc.org/sqlite` only. The DB file lives on local disk. Never
    suggest or configure a network filesystem path.
