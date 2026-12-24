@@ -2,6 +2,7 @@
 #
 # Install:
 #   useradd --system --home /var/lib/sucrose --shell /usr/sbin/nologin sucrose
+#   usermod -aG sucrose caddy          # lets Caddy connect to the socket
 #   install -D -m 755 sucrose-linux-amd64 /opt/sucrose/sucrose
 #   cp sucrose.service /etc/systemd/system/ && systemctl daemon-reload
 #   systemctl enable --now sucrose
@@ -19,19 +20,22 @@ User=sucrose
 Group=sucrose
 # Creates /var/lib/sucrose, owned by the service user.
 StateDirectory=sucrose
-ExecStart=/opt/sucrose/sucrose serve -addr 127.0.0.1:8080 -db /var/lib/sucrose/sucrose.db
+# Creates /run/sucrose for the socket; group sucrose may enter it.
+RuntimeDirectory=sucrose
+RuntimeDirectoryMode=0750
+ExecStart=/opt/sucrose/sucrose serve -addr unix:/run/sucrose/sucrose.sock -db /var/lib/sucrose/sucrose.db
 Restart=always
 RestartSec=2
 # SIGTERM (the default) makes sucrose close sockets and the database cleanly.
 TimeoutStopSec=10
 
-# Hardening: sucrose only needs its state directory and a loopback port.
+# Hardening: sucrose only needs its state directory and its socket.
 NoNewPrivileges=true
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictAddressFamilies=AF_UNIX
 
 [Install]
 WantedBy=multi-user.target

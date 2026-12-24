@@ -20,7 +20,7 @@ The client contract (which calls AAPS and xDrip+ make, verified in their source)
 ```
 AAPS master ──REST v3 + socket──┐
 AAPS follower ──REST v3 + socket┤
-xDrip+ follower ──REST v1 poll──┼──HTTPS──▶ Caddy ──HTTP/WS 127.0.0.1──▶ sucrose serve ──▶ SQLite
+xDrip+ follower ──REST v1 poll──┼──HTTPS──▶ Caddy ──HTTP/WS unix socket──▶ sucrose serve ──▶ SQLite
 browser ──web login─────────────┘                                          │
                                          write committed ──▶ push hub ──▶ subscribed sockets
 ```
@@ -29,19 +29,25 @@ browser ──web login─────────────┘               
   2026-12-24; Rust, Free Pascal and C considered).
 - **Long-running `sucrose serve`** under systemd, **behind Caddy** (maintainer,
   2026-12-24). Caddy does HTTPS and proxies everything, websockets included, to sucrose
-  on `127.0.0.1`. No CGI mode: CGI cannot hold the websockets that AAPS client control
+  over a **Unix socket** (maintainer, 2026-12-24): the server also hosts other Caddy
+  sites, and a socket can't clash with any port, is only reachable by the `caddy` group,
+  and is slightly faster than loopback TCP. No CGI mode: CGI cannot hold the websockets that AAPS client control
   needs.
 - sucrose runs at the **root of its own host name** (e.g. `https://sucrose.example.org/`),
   because xDrip+ uses absolute paths (`/api/v1/…`) and ignores any base path.
 - Storage: **one SQLite file** on local disk (`modernc.org/sqlite`).
 - Templates, CSS, JS and SQL migrations are embedded into the binary (`embed`).
 - Clean shutdown on SIGTERM / Ctrl-C: stop accepting, close sockets, close the DB.
+- `-addr unix:PATH`: remove a stale socket file at start, create the socket with mode
+  0660 (group = the service's group; the `caddy` user is a member), remove it on exit.
+  Any other `-addr` must be a loopback TCP address.
 
 ### Command line
 
 | Command | Purpose |
 |---|---|
-| `sucrose serve -addr 127.0.0.1:8080 -db FILE` | run the server (also the dev server) |
+| `sucrose serve -addr unix:/run/sucrose/sucrose.sock -db FILE` | run the server (production) |
+| `sucrose serve -addr 127.0.0.1:8080 -db FILE` | run the dev server (TCP, loopback) |
 | `sucrose user add -db FILE NAME` | add a web-page user; password from stdin |
 | `sucrose subject add -db FILE NAME ROLE…` | add an API subject; prints its access token |
 | `sucrose set-secret -db FILE` | set the v1 API secret (for xDrip+); read from stdin |

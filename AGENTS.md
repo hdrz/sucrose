@@ -44,8 +44,9 @@ How the maintainer likes to work (agreed on the earlier project):
 
 1. **Single static binary**: build with `CGO_ENABLED=0`. No cgo, no shared libraries, no
    runtime files: templates, static assets and migrations are embedded with `embed`.
-2. **One long-running process** (`sucrose serve`) behind Caddy. It listens on loopback
-   only (`127.0.0.1`), never on a public address; Caddy does TLS. It shuts down cleanly
+2. **One long-running process** (`sucrose serve`) behind Caddy. In production it
+   listens on a **Unix socket** (`/run/sucrose/sucrose.sock`), in development on a
+   loopback TCP address (`127.0.0.1:PORT`); never on a public address. Caddy does TLS. It shuts down cleanly
    on SIGTERM / Ctrl-C (stop accepting, close sockets, close the DB). The dev server is
    the same command.
 3. **One `http.Handler`** serves the API, the websocket push channel and the web pages.
