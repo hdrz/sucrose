@@ -143,6 +143,15 @@ func runSucrose(t *testing.T, args ...string) (int, string) {
 	return cmd.ProcessState.ExitCode(), stderr.String()
 }
 
+func TestMissingOrUnknownCommandShowsUsage(t *testing.T) {
+	for _, args := range [][]string{{}, {"frobnicate"}} {
+		code, stderr := runSucrose(t, args...)
+		if code != 2 || !strings.Contains(stderr, "usage: sucrose") {
+			t.Errorf("sucrose %v: exit %d, stderr %q; want exit 2 with usage", args, code, stderr)
+		}
+	}
+}
+
 func TestServeRefusesNonLoopbackAddress(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:8080", "example.org:80"} {
 		code, stderr := runSucrose(t, "serve", "-addr", addr)
