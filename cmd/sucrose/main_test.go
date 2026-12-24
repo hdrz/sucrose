@@ -105,7 +105,7 @@ func get(t *testing.T, client *http.Client, url string) (int, string) {
 }
 
 func TestServeOnTCPWithDevUser(t *testing.T) {
-	s := startServe(t, "-addr", "127.0.0.1:0", "-dev-user", "alice")
+	s := startServe(t, "-db", tempDB(t), "-addr", "127.0.0.1:0", "-dev-user", "alice")
 
 	code, body := get(t, http.DefaultClient, "http://"+s.addr+"/")
 	if code != http.StatusOK || !strings.Contains(body, "alice") {
@@ -118,7 +118,7 @@ func TestServeOnTCPWithDevUser(t *testing.T) {
 }
 
 func TestServeWithoutDevUserAsksForLogin(t *testing.T) {
-	s := startServe(t, "-addr", "127.0.0.1:0")
+	s := startServe(t, "-db", tempDB(t), "-addr", "127.0.0.1:0")
 
 	code, _ := get(t, http.DefaultClient, "http://"+s.addr+"/")
 	if code != http.StatusUnauthorized {
@@ -129,8 +129,18 @@ func TestServeWithoutDevUserAsksForLogin(t *testing.T) {
 // runSucrose runs the binary to completion and returns its exit code and stderr.
 func runSucrose(t *testing.T, args ...string) (int, string) {
 	t.Helper()
+	code, _, stderr := runWithInput(t, "", args...)
+	return code, stderr
+}
+
+// runWithInput runs the binary with stdin as its standard input and returns its
+// exit code, stdout and stderr.
+func runWithInput(t *testing.T, stdin string, args ...string) (int, string, string) {
+	t.Helper()
 	cmd := exec.Command(binary, args...)
-	var stderr strings.Builder
+	cmd.Stdin = strings.NewReader(stdin)
+	var stdout, stderr strings.Builder
+	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	done := make(chan struct{})
 	go func() { cmd.Run(); close(done) }()
@@ -140,7 +150,13 @@ func runSucrose(t *testing.T, args ...string) (int, string) {
 		cmd.Process.Kill()
 		t.Fatalf("sucrose %v did not exit", args)
 	}
-	return cmd.ProcessState.ExitCode(), stderr.String()
+	return cmd.ProcessState.ExitCode(), stdout.String(), stderr.String()
+}
+
+// tempDB returns the path of a not-yet-existing database file in a temp directory.
+func tempDB(t *testing.T) string {
+	t.Helper()
+	return filepath.Join(t.TempDir(), "sucrose.db")
 }
 
 func TestMissingOrUnknownCommandShowsUsage(t *testing.T) {
@@ -154,7 +170,7 @@ func TestMissingOrUnknownCommandShowsUsage(t *testing.T) {
 
 func TestServeRefusesNonLoopbackAddress(t *testing.T) {
 	for _, addr := range []string{"0.0.0.0:0", ":0", "192.0.2.1:8080", "example.org:80"} {
-		code, stderr := runSucrose(t, "serve", "-addr", addr)
+		code, stderr := runSucrose(t, "serve", "-db", tempDB(t), "-addr", addr)
 		if code == 0 || !strings.Contains(stderr, "loopback") {
 			t.Errorf("serve -addr %s: exit %d, stderr %q; want failure mentioning loopback", addr, code, stderr)
 		}
@@ -163,7 +179,7 @@ func TestServeRefusesNonLoopbackAddress(t *testing.T) {
 
 func TestServeOnUnixSocket(t *testing.T) {
 	sock := filepath.Join(t.TempDir(), "sucrose.sock")
-	s := startServe(t, "-addr", "unix:"+sock, "-dev-user", "alice")
+	s := startServe(t, "-db", tempDB(t), "-addr", "unix:"+sock, "-dev-user", "alice")
 
 	if s.addr != sock {
 		t.Errorf("listening on %q, want %q", s.addr, sock)
@@ -199,7 +215,7 @@ func TestServeReplacesStaleSocketFile(t *testing.T) {
 	stale.(*net.UnixListener).SetUnlinkOnClose(false)
 	stale.Close() // the file stays, nobody listens
 
-	s := startServe(t, "-addr", "unix:"+sock, "-dev-user", "alice")
+	s := startServe(t, "-db", tempDB(t), "-addr", "unix:"+sock, "-dev-user", "alice")
 	if code, _ := get(t, unixClient(sock), "http://sucrose/"); code != http.StatusOK {
 		t.Fatalf("GET / = %d, want 200", code)
 	}
@@ -213,7 +229,7 @@ func TestServeRefusesToRemoveNonSocketFile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	code, _ := runSucrose(t, "serve", "-addr", "unix:"+path)
+	code, _ := runSucrose(t, "serve", "-db", tempDB(t), "-addr", "unix:"+path)
 	if code == 0 {
 		t.Error("serve on an ordinary file succeeded, want failure")
 	}
@@ -231,4 +247,103 @@ func unixClient(path string) *http.Client {
 			return d.DialContext(ctx, "unix", path)
 		},
 	}}
+}
+
+func TestServeRequiresDB(t *testing.T) {
+	code, stderr := runSucrose(t, "serve", "-addr", "127.0.0.1:0")
+	if code != 2 || !strings.Contains(stderr, "-db") {
+		t.Errorf("serve without -db: exit %d, stderr %q; want exit 2 mentioning -db", code, stderr)
+	}
+}
+
+// getAs fetches url with basic-auth credentials.
+func getAs(t *testing.T, url, name, password string) int {
+	t.Helper()
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.SetBasicAuth(name, password)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
+}
+
+func TestUserAddThenLogIn(t *testing.T) {
+	db := tempDB(t)
+	code, stdout, stderr := runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	if code != 0 || !strings.Contains(stdout, "added") {
+		t.Fatalf("user add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	url := "http://" + s.addr + "/"
+	if got := getAs(t, url, "alice", "secret1"); got != http.StatusOK {
+		t.Errorf("right password: %d, want 200", got)
+	}
+	if got := getAs(t, url, "alice", "wrong-pw"); got != http.StatusUnauthorized {
+		t.Errorf("wrong password: %d, want 401", got)
+	}
+}
+
+func TestUserAddRefusesShortPassword(t *testing.T) {
+	code, _, stderr := runWithInput(t, "12345\n", "user", "add", "-db", tempDB(t), "alice")
+	if code != 1 || !strings.Contains(stderr, "6 characters") {
+		t.Errorf("short password: exit %d, stderr %q; want exit 1 mentioning 6 characters", code, stderr)
+	}
+}
+
+func TestUserAddAgainChangesPassword(t *testing.T) {
+	db := tempDB(t)
+	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	code, stdout, _ := runWithInput(t, "secret2\n", "user", "add", "-db", db, "alice")
+	if code != 0 || !strings.Contains(stdout, "password changed") {
+		t.Fatalf("second user add: exit %d, stdout %q; want password changed", code, stdout)
+	}
+
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	url := "http://" + s.addr + "/"
+	if got := getAs(t, url, "alice", "secret1"); got != http.StatusUnauthorized {
+		t.Errorf("old password: %d, want 401", got)
+	}
+	if got := getAs(t, url, "alice", "secret2"); got != http.StatusOK {
+		t.Errorf("new password: %d, want 200", got)
+	}
+}
+
+func TestUserDelete(t *testing.T) {
+	db := tempDB(t)
+	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	url := "http://" + s.addr + "/"
+	getAs(t, url, "alice", "secret1") // now in the login cache
+
+	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 0 {
+		t.Fatalf("user delete: exit %d, stderr %q", code, stderr)
+	}
+	if got := getAs(t, url, "alice", "secret1"); got != http.StatusUnauthorized {
+		t.Errorf("deleted user on the running server: %d, want 401", got)
+	}
+	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 1 || !strings.Contains(stderr, "not found") {
+		t.Errorf("deleting again: exit %d, stderr %q; want exit 1, not found", code, stderr)
+	}
+}
+
+func TestServeClosesDatabaseOnSIGTERM(t *testing.T) {
+	// Until the database is closed, changes may sit only in the -wal side file
+	// (docs/LESSONS.md). A clean close checkpoints and removes it.
+	db := tempDB(t)
+	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	getAs(t, "http://"+s.addr+"/", "alice", "secret1")
+
+	if exit := s.stop(t); exit != 0 {
+		t.Fatalf("exit code = %d, want 0", exit)
+	}
+	if info, err := os.Stat(db + "-wal"); err == nil && info.Size() > 0 {
+		t.Errorf("%s-wal still has %d bytes after shutdown", db, info.Size())
+	}
 }
