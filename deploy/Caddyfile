@@ -1,0 +1,12 @@
+# Caddy configuration for sucrose (untested until tried on the real server).
+#
+# Caddy gets and renews the HTTPS certificate automatically (Let's Encrypt), as long
+# as the host name below points at this server and ports 80 and 443 are reachable.
+# It forwards every request, websockets included, to sucrose on loopback.
+#
+# sucrose must be at the root of its own host name: xDrip+ uses absolute paths
+# (/api/v1/...) and ignores any base path in the URL.
+
+sucrose.example.org {
+	reverse_proxy 127.0.0.1:8080
+}

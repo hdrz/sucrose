@@ -1,0 +1,37 @@
+# systemd unit for sucrose (untested until tried on the real server).
+#
+# Install:
+#   useradd --system --home /var/lib/sucrose --shell /usr/sbin/nologin sucrose
+#   install -D -m 755 sucrose-linux-amd64 /opt/sucrose/sucrose
+#   cp sucrose.service /etc/systemd/system/ && systemctl daemon-reload
+#   systemctl enable --now sucrose
+#
+# Command-line jobs (user add, subject add, set-secret, backup) must run as the
+# same user, because SQLite's WAL side files must stay writable by the service:
+#   sudo -u sucrose /opt/sucrose/sucrose backup -db /var/lib/sucrose/sucrose.db /backup
+
+[Unit]
+Description=sucrose (Nightscout-compatible server)
+After=network.target
+
+[Service]
+User=sucrose
+Group=sucrose
+# Creates /var/lib/sucrose, owned by the service user.
+StateDirectory=sucrose
+ExecStart=/opt/sucrose/sucrose serve -addr 127.0.0.1:8080 -db /var/lib/sucrose/sucrose.db
+Restart=always
+RestartSec=2
+# SIGTERM (the default) makes sucrose close sockets and the database cleanly.
+TimeoutStopSec=10
+
+# Hardening: sucrose only needs its state directory and a loopback port.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
