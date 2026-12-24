@@ -48,7 +48,8 @@ browser ──web login─────────────┘               
 |---|---|
 | `sucrose serve -addr unix:/run/sucrose/sucrose.sock -db FILE` | run the server (production) |
 | `sucrose serve -addr 127.0.0.1:8080 -db FILE` | run the dev server (TCP, loopback) |
-| `sucrose user add -db FILE NAME` | add a web-page user; password from stdin |
+| `sucrose user add -db FILE NAME` | add a web-page user or change its password; password from stdin |
+| `sucrose user delete -db FILE NAME` | remove a web-page user |
 | `sucrose subject add -db FILE NAME ROLE…` | add an API subject; prints its access token |
 | `sucrose set-secret -db FILE` | set the v1 API secret (for xDrip+); read from stdin |
 | `sucrose backup -db FILE [-keep N] DIR` | `VACUUM INTO` a dated copy |
@@ -80,7 +81,16 @@ browser ──web login─────────────┘               
 - **v1 secret**: xDrip+ sends `api-secret: <sha1 hex>`; only that hash is stored. Grants
   read access to the v1 subset only.
 - **Web pages**: sucrose's own basic auth, `users` table with bcrypt hashes. Read-only
-  pages to start with.
+  pages to start with. Decisions (maintainer, 2026-12-24):
+  - `sucrose user add -db FILE NAME` reads the password from stdin; run again for an
+    existing name to change the password. `sucrose user delete -db FILE NAME`.
+    Both are audited.
+  - Passwords: at least 6 characters, no other rules (to revisit later).
+  - bcrypt costs ~50–80 ms per check and basic auth sends the password on every
+    request, so verified logins are cached in memory for 10 minutes (key: SHA-256 of
+    name + password; never the password itself). A password change or user deletion
+    clears the cache.
+  - `-dev-user NAME` stays, for development only.
 
 ## Data model
 
