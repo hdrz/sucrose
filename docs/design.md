@@ -1,24 +1,118 @@
 # sucrose – Design
 
 Decisions agreed with the maintainer. Each one notes who decided and when, e.g.
-"(maintainer, 2026-12-24)". Where this conflicts with the spec, this document wins.
+"(maintainer, 2026-12-24)". This document wins over everything else.
+
+## Purpose
+
+sucrose **replaces a Nightscout server** for one person's data (maintainer, 2026-12-24):
+- **receives** data from the producer: AAPS on the phone (NSClient v3, `/api/v3`);
+- **serves** it to consumers: AAPS in follower mode (`/api/v3` + websocket push,
+  including AAPS *client control*) and xDrip+ in Nightscout-follower mode (read-only
+  `/api/v1` subset);
+- **shows** graphs and trends on a web page.
+
+The client contract (which calls AAPS and xDrip+ make, verified in their source) is in
+`docs/nightscout-api-v3.md`.
 
 ## Architecture
 
-- One statically linked Go binary (`sucrose`), `CGO_ENABLED=0`.
-- Runs as a CGI program under **lighttpd** (`mod_cgi`). With no CGI environment it
-  starts a plain HTTP server for local development, using the same `http.Handler`.
-  Ctrl-C stops the dev server cleanly and closes the database.
-- Storage: **one SQLite file** on the web server's local disk (`modernc.org/sqlite`).
+```
+AAPS master ──REST v3 + socket──┐
+AAPS follower ──REST v3 + socket┤
+xDrip+ follower ──REST v1 poll──┼──HTTPS──▶ Caddy ──HTTP/WS 127.0.0.1──▶ sucrose serve ──▶ SQLite
+browser ──web login─────────────┘                                          │
+                                         write committed ──▶ push hub ──▶ subscribed sockets
+```
+
+- Language: **Go**, one statically linked binary, `CGO_ENABLED=0` (maintainer,
+  2026-12-24; Rust, Free Pascal and C considered).
+- **Long-running `sucrose serve`** under systemd, **behind Caddy** (maintainer,
+  2026-12-24). Caddy does HTTPS and proxies everything, websockets included, to sucrose
+  on `127.0.0.1`. No CGI mode: CGI cannot hold the websockets that AAPS client control
+  needs.
+- sucrose runs at the **root of its own host name** (e.g. `https://sucrose.example.org/`),
+  because xDrip+ uses absolute paths (`/api/v1/…`) and ignores any base path.
+- Storage: **one SQLite file** on local disk (`modernc.org/sqlite`).
 - Templates, CSS, JS and SQL migrations are embedded into the binary (`embed`).
-- UI: server-rendered HTML plus a small amount of plain JS (no framework).
+- Clean shutdown on SIGTERM / Ctrl-C: stop accepting, close sockets, close the DB.
 
-### Configuration (environment, set via lighttpd `setenv.add-environment`)
+### Command line
 
-| Variable | Meaning | Example |
-|---|---|---|
-| `SUCROSE_DB` | path to the SQLite file | `/var/lib/sucrose/sucrose.db` |
-| `SUCROSE_ADMIN` | login name of the permanent administrator | `alice` |
+| Command | Purpose |
+|---|---|
+| `sucrose serve -addr 127.0.0.1:8080 -db FILE` | run the server (also the dev server) |
+| `sucrose user add -db FILE NAME` | add a web-page user; password from stdin |
+| `sucrose subject add -db FILE NAME ROLE…` | add an API subject; prints its access token |
+| `sucrose set-secret -db FILE` | set the v1 API secret (for xDrip+); read from stdin |
+| `sucrose backup -db FILE [-keep N] DIR` | `VACUUM INTO` a dated copy |
+
+## Push (websockets)
+
+- Socket.IO v4 server, written in sucrose on top of a WebSocket library (dependency
+  pending approval), namespace **`/storage`**; `/alarm` later.
+- Websocket transport only (no long-polling). To check against AAPS's socket client
+  before the push PR.
+- `subscribe` (with ack) carries `accessToken` and `collections`; each collection needs
+  `api:<col>:read`, `settings` needs `api:settings:admin`.
+- After a write commits, the push hub sends `create` / `update` (`{colName, doc}`) or
+  `delete` (`{colName, identifier}`) to the sockets subscribed to that collection.
+- While the socket is up, AAPS stops polling and gets changes in about 1 s; client
+  control (signed envelopes in `settings`, round trip within about 8 s) works only
+  this way.
+
+## Identity and permissions
+
+- **API subjects** (AAPS phones, xDrip+): `subjects` table with name, access token
+  (`<name>-<16 hex>`) and roles. Roles map to Shiro-style permissions
+  `api:<collection>:<read|create|update|delete|admin>` (`*` allowed).
+  Suggested roles: `uploader` (master phone: everything), `follower` (read everything,
+  write `settings` for client control).
+- **JWT**: `GET /api/v2/authorization/request/<accessToken>` returns an HS256 JWT with
+  `accessToken`, `iat`, `exp` (8 h). The signing key is generated once and stored in
+  SQLite.
+- **v1 secret**: xDrip+ sends `api-secret: <sha1 hex>`; only that hash is stored. Grants
+  read access to the v1 subset only.
+- **Web pages**: sucrose's own basic auth, `users` table with bcrypt hashes. Read-only
+  pages to start with.
+
+## Data model
+
+Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
+fields that vary by event type and by app version, and they expect them back unchanged,
+so there is no column per JSON field. Fields that are searched, sorted or deduplicated on
+are copied into columns in the same statement.
+
+```sql
+CREATE TABLE docs (
+  id           INTEGER PRIMARY KEY,
+  collection   TEXT    NOT NULL,  -- entries, treatments, devicestatus, profile, food, settings
+  identifier   TEXT    NOT NULL,  -- v3 identifier
+  date         INTEGER,           -- event time, epoch ms
+  created_at   TEXT,              -- ISO 8601 copy of date
+  srv_created  INTEGER NOT NULL,  -- server insert time, epoch ms
+  srv_modified INTEGER NOT NULL,  -- server last-change time, epoch ms (HISTORY, push)
+  is_valid     INTEGER NOT NULL DEFAULT 1,  -- 0 = soft-deleted
+  type         TEXT,              -- entries: sgv / mbg / cal
+  event_type   TEXT,              -- treatments: Meal Bolus, Temp Basal, …
+  doc          TEXT    NOT NULL,  -- the complete JSON document (source of truth)
+  UNIQUE (collection, identifier)
+);
+CREATE INDEX docs_date     ON docs (collection, date);
+CREATE INDEX docs_modified ON docs (collection, srv_modified);
+-- for graphs, computed from the JSON, not stored twice:
+-- sgv, insulin, carbs  REAL GENERATED ALWAYS AS (json_extract(doc, '$.<field>')) VIRTUAL
+```
+
+Other tables (ordinary columns): `users (name, password_hash)`,
+`subjects (name, access_token, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
+`audit_log (at, who, action, collection, identifier, before_json, after_json)`.
+
+- Rare filters use `json_extract(doc, ?)`; the field name is validated
+  (`[A-Za-z0-9_.]`) and passed as a parameter.
+- Expected size: entries ~35 MB/year, treatments ~35 MB/year, devicestatus ~2–3 MB/day.
+- TODO (maintainer): retention – suggested: keep `devicestatus` 90 days, entries and
+  treatments forever.
 
 ### SQLite connection settings
 
@@ -28,24 +122,36 @@ Decisions agreed with the maintainer. Each one notes who decided and when, e.g.
 - Migrations `internal/store/migrations/NNNN_*.sql`, tracked with `PRAGMA user_version`;
   a database newer than the binary is refused.
 
-## Identity and permissions
+## Audit
 
-- Identity: `REMOTE_USER` from lighttpd basic auth; empty → 401. Dev mode: `-user NAME`.
-- TODO: who may create / edit / delete what; admin rights.
-
-## Data model
-
-TODO: tables, columns, constraints. Every change goes through the maintainer first.
+Every update, patch and delete (all collections, from any client) and every admin
+action writes an `audit_log` row with before/after JSON in the same transaction.
+Creates are not audited (maintainer, 2026-12-24): about 600 creates a day come from
+AAPS, and the document's `srvCreated` / `subject` already say when and who.
 
 ## Endpoints
 
 | Method | Path | Purpose |
 |---|---|---|
-| GET | `/` | main page |
-| TODO | | |
+| GET | `/api/v2/authorization/request/{accessToken}` | issue JWT |
+| GET | `/api/v3/version`, `/api/v3/status`, `/api/v3/lastModified` | server info, permissions, last changes |
+| GET / POST | `/api/v3/{collection}` | SEARCH / CREATE |
+| GET / PUT / PATCH / DELETE | `/api/v3/{collection}/{identifier}` | READ / UPDATE / PATCH / DELETE |
+| GET | `/api/v3/{collection}/history/{lastModified}` | changes since |
+| GET | `/api/v1/entries.json`, `/api/v1/treatments`, `/api/v1/devicestatus.json` | xDrip+ follower (read-only) |
+| WS | `/socket.io/` (namespace `/storage`) | push |
+| GET | `/` | web page (graphs) |
+
+## Web page
+
+- Read-only to start with: glucose graph with treatments, time in range, daily patterns.
+- Plot library embedded in the binary; TODO (maintainer): uPlot suggested.
+- Glucose is stored in mg/dL (as Nightscout does); TODO (maintainer): display unit.
+- Later: live updates via Server-Sent Events from the push hub.
 
 ## Operations
 
-- Backup: `sucrose backup -db FILE [-keep N] DIR` (VACUUM INTO, dated file names).
-- Set the edit password: `sucrose set-password -db FILE` (reads stdin), if the app has one.
-- Logs: stderr goes to lighttpd's error log.
+- Deployment: Caddy in front (`deploy/Caddyfile`), sucrose as a systemd service
+  (`deploy/sucrose.service`). Both samples untested until tried on the real server.
+- Backup: `sucrose backup` (VACUUM INTO, dated file names).
+- Logs: stderr, collected by systemd's journal.
