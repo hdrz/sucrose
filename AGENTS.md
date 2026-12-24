@@ -33,8 +33,12 @@ How the maintainer likes to work (agreed on the earlier project):
   suggested answer each; the maintainer often answers "1. ok, 2. yes, 3. …".
 - After a feature is built, the maintainer tests it and sends review rounds; they go on
   the same branch until the maintainer says "merge".
-- "**build so i can test**": build both release binaries (see Workflow) from the current
-  branch, and note in `dist/BUILD.txt` that the branch is not merged.
+- The maintainer never builds: **after every change, rebuild the local app**
+  `./sucrose` in the repo root (git-ignored) and give the run command, not a build
+  command.
+- Release binaries in `dist/` **only on request** ("build release", "build dist", …):
+  build both (see Workflow) from the current branch, and note in `dist/BUILD.txt` when
+  the branch is not merged.
 - "**merge**": merge with `--no-ff`, delete the branch, record the merge in the roadmap,
   then push `main` (standing permission, see Limits).
 - Replies in chat: short and plain; say what was done, what was not checked, and what
@@ -143,7 +147,8 @@ Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of S
 - **Branches/PRs**: one roadmap item per branch (`feature/…`, `fix/…`); never commit
   straight to `main` once code work starts. Merge with `--no-ff`. Update
   `.claude/tasks/` and `docs/design.md` when a decision changes.
-- **Release binaries**: always build **both**, from the same commit, into `dist/`
+- **Local app** (after every change): `CGO_ENABLED=0 go build -trimpath -o sucrose ./cmd/sucrose`.
+- **Release binaries** (on request only): always build **both**, from the same commit, into `dist/`
   (git-ignored), then update `dist/BUILD.txt` (one line per binary: commit, date,
   branch if not merged) and `dist/SHA256SUMS`:
   ```
