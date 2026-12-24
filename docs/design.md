@@ -87,9 +87,10 @@ browser ──web login─────────────┘               
     Both are audited.
   - Passwords: at least 6 characters, no other rules (to revisit later).
   - bcrypt costs ~50–80 ms per check and basic auth sends the password on every
-    request, so verified logins are cached in memory for 10 minutes (key: SHA-256 of
-    name + password; never the password itself). A password change or user deletion
-    clears the cache.
+    request, so verified logins are cached in memory for 10 minutes. Each request still
+    reads the user's stored hash (cheap); the cache key is SHA-256 of name + password +
+    stored hash (never the password itself), so a password change or deletion by the
+    CLI (a separate process) takes effect on the next request.
   - `-dev-user NAME` stays, for development only.
 
 ## Data model
