@@ -152,6 +152,67 @@ func TestServeRefusesNonLoopbackAddress(t *testing.T) {
 	}
 }
 
+func TestServeOnUnixSocket(t *testing.T) {
+	sock := filepath.Join(t.TempDir(), "sucrose.sock")
+	s := startServe(t, "-addr", "unix:"+sock, "-dev-user", "alice")
+
+	if s.addr != sock {
+		t.Errorf("listening on %q, want %q", s.addr, sock)
+	}
+	info, err := os.Stat(sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if perm := info.Mode().Perm(); perm != 0o660 {
+		t.Errorf("socket mode = %o, want 660 (owner and group only)", perm)
+	}
+
+	code, body := get(t, unixClient(sock), "http://sucrose/")
+	if code != http.StatusOK || !strings.Contains(body, "alice") {
+		t.Fatalf("GET / over socket = %d %q, want 200 with the dev user", code, body)
+	}
+
+	if exit := s.stop(t); exit != 0 {
+		t.Errorf("exit code after SIGTERM = %d, want 0", exit)
+	}
+	if _, err := os.Stat(sock); !os.IsNotExist(err) {
+		t.Errorf("socket file still exists after exit (err = %v)", err)
+	}
+}
+
+func TestServeReplacesStaleSocketFile(t *testing.T) {
+	// A crash (or kill -9) leaves the socket file behind; the next start must not fail.
+	sock := filepath.Join(t.TempDir(), "sucrose.sock")
+	stale, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale.(*net.UnixListener).SetUnlinkOnClose(false)
+	stale.Close() // the file stays, nobody listens
+
+	s := startServe(t, "-addr", "unix:"+sock, "-dev-user", "alice")
+	if code, _ := get(t, unixClient(sock), "http://sucrose/"); code != http.StatusOK {
+		t.Fatalf("GET / = %d, want 200", code)
+	}
+	s.stop(t)
+}
+
+func TestServeRefusesToRemoveNonSocketFile(t *testing.T) {
+	// A typo in -addr must never delete an ordinary file.
+	path := filepath.Join(t.TempDir(), "important.db")
+	if err := os.WriteFile(path, []byte("data"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _ := runSucrose(t, "serve", "-addr", "unix:"+path)
+	if code == 0 {
+		t.Error("serve on an ordinary file succeeded, want failure")
+	}
+	if data, err := os.ReadFile(path); err != nil || string(data) != "data" {
+		t.Errorf("ordinary file was changed or removed: %q, %v", data, err)
+	}
+}
+
 // unixClient returns an HTTP client that connects to the Unix socket at path,
 // whatever host name the URL contains.
 func unixClient(path string) *http.Client {

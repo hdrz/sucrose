@@ -2,7 +2,7 @@
 //
 // Usage:
 //
-//	sucrose serve [-addr ADDR] [-dev-user NAME]
+//	sucrose serve [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
 package main
 
 import (
@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,7 +45,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 func serve(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address: loopback HOST:PORT")
+	addr := fs.String("addr", "127.0.0.1:8080", "listen address: `unix:PATH` (production) or loopback HOST:PORT (development)")
 	devUser := fs.String("dev-user", "", "development only: treat every request as logged in as `NAME`")
 	if err := fs.Parse(args); err != nil {
 		return 2
@@ -95,10 +96,14 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-// listen opens the listening socket for addr. A TCP address must be on the
-// loopback interface (127.0.0.1, ::1 or localhost): sucrose never faces the
-// network directly, Caddy does.
+// listen opens the listening socket for addr:
+//   - "unix:PATH" – a Unix socket (production, behind Caddy);
+//   - "HOST:PORT" – TCP, only on the loopback interface (127.0.0.1, ::1 or
+//     localhost): sucrose never faces the network directly, Caddy does.
 func listen(addr string) (net.Listener, error) {
+	if path, ok := strings.CutPrefix(addr, "unix:"); ok {
+		return listenUnix(path)
+	}
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return nil, err
@@ -109,4 +114,34 @@ func listen(addr string) (net.Listener, error) {
 		return nil, fmt.Errorf("-addr %s: only a loopback address (127.0.0.1, ::1, localhost) is allowed", addr)
 	}
 	return net.Listen("tcp", addr)
+}
+
+// listenUnix opens a Unix socket at path with mode 0660, so only the owner and
+// its group (the caddy user is a member) can connect. A socket file left behind
+// by a crash is removed first; anything else at path is left alone.
+// Closing the listener (at shutdown) removes the socket file again.
+func listenUnix(path string) (net.Listener, error) {
+	if info, err := os.Lstat(path); err == nil {
+		if info.Mode()&os.ModeSocket == 0 {
+			return nil, fmt.Errorf("-addr unix:%s: exists and is not a socket; not removing it", path)
+		}
+		// A socket file: in use if something answers, stale otherwise.
+		if conn, err := net.Dial("unix", path); err == nil {
+			conn.Close()
+			return nil, fmt.Errorf("-addr unix:%s: another server is already listening", path)
+		}
+		if err := os.Remove(path); err != nil {
+			return nil, err
+		}
+	}
+
+	ln, err := net.Listen("unix", path)
+	if err != nil {
+		return nil, err
+	}
+	if err := os.Chmod(path, 0o660); err != nil {
+		ln.Close()
+		return nil, err
+	}
+	return ln, nil
 }
