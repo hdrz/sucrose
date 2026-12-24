@@ -1,4 +1,8 @@
-# Nightscout API v3 – reference for sucrose
+# Nightscout API v3 – the contract sucrose implements
+
+sucrose plays the **server** side of this API (see `docs/design.md`): AAPS and xDrip+
+talk to sucrose as if it were Nightscout. Where this document describes Nightscout's
+behaviour, sucrose must behave the same for the calls listed under "What clients call".
 
 Collected 2026-12-24 from the Nightscout source (`nightscout/cgm-remote-monitor`,
 master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
@@ -18,10 +22,12 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 
 ## Authentication
 
-- `API_SECRET` **does not work** in v3. You need an *access token* for a subject
-  (Nightscout → Admin tools → Subjects, e.g. `sucrose-1a2b3c4d5e6f7a8b`) with suitable
-  roles (`readable` to read; `careportal` or a custom role with `api:treatments:create`
-  etc. to write).
+- `API_SECRET` **does not work** in v3. Clients use an *access token* for a subject
+  (in Nightscout: Admin tools → Subjects; in sucrose: `sucrose subject add`), shaped
+  `<name>-<16 hex>`, e.g. `phone-1a2b3c4d5e6f7a8b`, whose roles grant the permissions.
+- The JWT response, as Nightscout sends it: `{"token": "<jwt>", "sub": "<name>",
+  "permissionGroups": [[…]], "iat": <s>, "exp": <s>}`; the JWT payload holds
+  `accessToken`, `iat`, `exp`.
 - Exchange the access token for a JWT:
   `GET /api/v2/authorization/request/<accessToken>` → JSON with `token`, `sub`,
   `iat`, `exp` (seconds). **JWT lifetime is 8 hours.**
@@ -115,7 +121,80 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 
 - Loop/pump state (IOB, COB, battery, predictions). Large and frequent; skip unless needed.
 
-## Writing a treatment (example)
+## What clients call (verified in client source, 2026-12)
+
+### AAPS 4.0.x, NSClient v3
+
+Source: `nightscout/AndroidAPS` – `core/nssdk/.../networking/NightscoutApi.kt`,
+`plugins/sync/.../nsclientV3/NSClientV3Plugin.kt`, `.../services/NSClientV3Service.kt`,
+`.../nsclientV3/clientcontrol/*`.
+
+| Call | Use |
+|---|---|
+| `GET /api/v2/authorization/request/<token>` | get the JWT |
+| `GET /api/v3/status`, `GET /api/v3/lastModified` | server check, change detection |
+| `GET /api/v3/entries?sort$desc=date&type=sgv` | latest glucose |
+| `GET /api/v3/entries?sort=date&date$gt=<ms>&limit=<n>` | glucose since |
+| `GET /api/v3/treatments?sort=created_at&created_at$gt=<iso>&limit=<n>` | treatments since |
+| `GET /api/v3/{entries,treatments,devicestatus,profile,settings}/history/<ms>?limit=<n>` | changes since |
+| `POST /api/v3/{entries,treatments,devicestatus,profile,food,settings}` | upload |
+| `PATCH /api/v3/{entries,treatments,settings}/<id>` | update |
+| `PUT /api/v3/settings/<id>` | upsert a settings doc |
+| `DELETE /api/v3/{entries,treatments,settings}/<id>[?permanent=true]` | delete |
+| `GET /api/v3/profile?…` (latest), `GET /api/v3/food?limit=`, `GET /api/v3/settings[/<id>]` | read |
+| `/api/v2/authorization/roles`, `/subjects`, `/debug/check/<perm>` | newer admin/pairing helpers; check whether pairing needs them |
+
+- Polling: every 5 min (1 min when its last glucose value is more than 5 min old)
+  whenever websockets are off or not connected (`needsPolling()`). Uploads are triggered
+  by changes on the phone, not by the websocket.
+- Websocket: Socket.IO at `<url>/storage` (`create`, `update`, `delete`) and optionally
+  `<url>/alarm` (`announcement`, `alarm`, `urgent_alarm`, `clear_alarm`).
+- **Client control** (follower phone → master phone): the follower writes HMAC-signed
+  envelopes to `settings` (`aaps_clientcontrol_hello_<clientId>`,
+  `aaps_clientcontrol_cmd_<clientId>_<counter>`). The master receives them **only via
+  websocket push** ("There is no polling path") and acks back through `settings`. A
+  round trip has about 8 s (`validUntil`). The server only stores and relays the
+  documents; it never sees the pairing secret.
+
+### xDrip+ in Nightscout-follower mode
+
+Source: `NightscoutFoundation/xDrip` – `cgm/nsfollow/NightscoutFollow.java`,
+`NightscoutFollowService.java`. Read-only, polling only, no socket.
+
+| Call | Use |
+|---|---|
+| `GET /api/v1/entries.json?count=<n>&rr=<ts>` | latest glucose |
+| `GET /api/v1/entries.json?count=<n>&find[date][$gt]=<ms>&rr=<ts>` | glucose since |
+| `GET /api/v1/treatments` | treatments |
+| `GET /api/v1/devicestatus.json?count=1` | latest device status |
+
+- Auth header `api-secret: <sha1 hex of the API secret>`. `rr` is only a cache-buster.
+- Absolute paths: the server must be at the root of its host name.
+- Wakes about 10 s after the next expected reading (last reading + sample period + the
+  user's lag setting).
+
+## Socket.IO server protocol (what sucrose must speak)
+
+Nightscout uses Socket.IO 4.8 (Engine.IO protocol 4). Websocket transport only:
+
+1. Client opens `wss://<host>/socket.io/?EIO=4&transport=websocket`.
+2. Server sends the Engine.IO open packet:
+   `0{"sid":"…","upgrades":[],"pingInterval":25000,"pingTimeout":20000,"maxPayload":1000000}`.
+3. Client connects to the namespace: `40/storage,` → server answers `40/storage,{"sid":"…"}`.
+4. Client emits with ack id:
+   `42/storage,<n>["subscribe",{"accessToken":"…","collections":["entries","treatments"]}]`
+   → server acks `43/storage,<n>[{"success":true,"collections":[…]}]`
+   (or `{"success":false,"message":"…"}`).
+5. Server pushes `42/storage,["create",{"colName":"treatments","doc":{…}}]`,
+   `…["update",{…}]`, `…["delete",{"colName":"…","identifier":"…"}]`.
+6. Heartbeat: the server sends `2` every `pingInterval`; the client answers `3`. No answer
+   within `pingTimeout` → close.
+
+The subscribe takes the raw **access token** (not a JWT). Each collection needs
+`api:<col>:read`; `settings` needs `api:settings:admin`. The packet format here is from
+the Socket.IO v4 protocol; check it against AAPS's socket client before the push PR.
+
+## Writing a treatment (example of what AAPS sends)
 
 ```
 POST /api/v3/treatments
@@ -128,38 +207,21 @@ Content-Type: application/json
 → 201 {"status":201, "identifier":"…", "lastModified":1766577601234}
 ```
 
-- Do not send `identifier`; the server computes it (a mismatching one is only warned
-  about). Store the returned identifier.
-- Posting again with the same `device` + `date` + `eventType` updates the same doc
-  (`200`, `isDeduplication:true`) instead of making a second one – so a retried POST
-  is safe, but two different entries need different times or event types.
-- Text fields are HTML-sanitised by the server (except in `settings`).
+- The server computes `identifier`; if the client sends a different one, Nightscout
+  only logs a warning. sucrose does the same.
+- A POST with the same `device` + `date` + `eventType` updates the existing doc
+  (`200`, `isDeduplication:true`) instead of adding a second one, so client retries
+  are safe.
+- Nightscout HTML-sanitises text fields (except in `settings`); sucrose stores documents
+  as sent and escapes on output (`html/template`).
 
-## Keeping a local copy in sync
-
-1. Remember, per collection, the highest `srvModified` seen (`ETag` of the last
-   HISTORY response).
-2. `GET /<col>/history/<thatValue>?limit=1000`; upsert each doc by `identifier`; a doc
-   with `isValid:false` means delete locally. Repeat while a full page comes back.
-3. `GET /lastModified` is a cheap check whether anything changed at all.
-4. First import: HISTORY from 0 returns the whole collection oldest-first (could be
-   years of CGM data); for a limited backfill use SEARCH with `date$gte` /
-   `created_at$gte` instead, then switch to HISTORY.
-5. Gotcha: docs written by API v1 have no `srvModified`; HISTORY uses their `date` /
-   `created_at` instead, so a later v1 *edit* of an old doc is not seen. A periodic
-   re-SEARCH of the last day or two catches those.
-
-Real-time push (Socket.IO on `/storage`) exists but needs a long-lived connection, which
-does not fit a CGI program; only v3 changes are broadcast anyway.
-
-## Server-side settings that affect us
+## Nightscout server settings sucrose mirrors
 
 - `API3_MAX_LIMIT` (1000) – page size cap.
 - `API3_DEDUP_FALLBACK_ENABLED` (on), `API3_CREATED_AT_FALLBACK_ENABLED` (on) – see above.
-- `API3_AUTOPRUNE_<COL>` (off) – if a site sets it, old records vanish from Nightscout;
-  our local copy then becomes the only long-term history. HISTORY will not report pruned
-  docs as deleted, so we must not treat "missing upstream" as "deleted".
-- `API3_SECURITY_ENABLE` (on) – off means no auth at all; never rely on it.
+- `API3_AUTOPRUNE_<COL>` (off) – Nightscout's age-based deletion; sucrose's own
+  retention rule is in `docs/design.md`.
+- `API3_SECURITY_ENABLE` (on) – sucrose has no switch to turn security off.
 
 ## Error codes
 
