@@ -6,7 +6,7 @@ One static Go binary and one SQLite file. Design: [docs/design.md](docs/design.m
 
 Status: early development (skeleton only).
 
-## Build
+## Build (developers)
 
 Needs Go 1.25 or newer.
 
