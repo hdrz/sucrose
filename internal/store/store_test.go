@@ -89,3 +89,11 @@ func TestOpenRefusesNewerDatabase(t *testing.T) {
 		t.Fatalf("Open of a newer database: err = %v, want an error mentioning newer", err)
 	}
 }
+
+func TestSQLiteVersion(t *testing.T) {
+	st, _ := openTemp(t)
+	v, err := st.SQLiteVersion()
+	if err != nil || !strings.HasPrefix(v, "3.") {
+		t.Errorf("SQLiteVersion() = %q, %v; want 3.x", v, err)
+	}
+}

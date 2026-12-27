@@ -135,3 +135,10 @@ func (s *Store) inTx(fn func(tx *sql.Tx) error) error {
 	}
 	return tx.Commit()
 }
+
+// SQLiteVersion returns the version of the SQLite library compiled into sucrose.
+func (s *Store) SQLiteVersion() (string, error) {
+	var v string
+	err := s.db.QueryRow("SELECT sqlite_version()").Scan(&v)
+	return v, err
+}
