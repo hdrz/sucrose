@@ -2,10 +2,13 @@
 //
 // Usage:
 //
-//	sucrose serve [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
+//	sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
+//	sucrose user add -db FILE NAME      (password from stdin)
+//	sucrose user delete -db FILE NAME
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"flag"
@@ -20,23 +23,32 @@ import (
 	"time"
 
 	"sucrose/internal/app"
+	"sucrose/internal/auth"
+	"sucrose/internal/store"
 )
 
+const usage = `usage: sucrose COMMAND
+  sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
+  sucrose user add -db FILE NAME      (reads the password from stdin)
+  sucrose user delete -db FILE NAME`
+
 func main() {
-	os.Exit(run(os.Args[1:], os.Stdout, os.Stderr))
+	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
 
 // run is main without the os.Exit, so the exit code is a plain return value.
-func run(args []string, stdout, stderr io.Writer) int {
+func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, "usage: sucrose serve [flags]")
+		fmt.Fprintln(stderr, usage)
 		return 2
 	}
 	switch args[0] {
 	case "serve":
 		return serve(args[1:], stdout, stderr)
+	case "user":
+		return userCommand(args[1:], stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "sucrose: unknown command %q\nusage: sucrose serve [flags]\n", args[0])
+		fmt.Fprintf(stderr, "sucrose: unknown command %q\n%s\n", args[0], usage)
 		return 2
 	}
 }
@@ -46,10 +58,23 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	addr := fs.String("addr", "127.0.0.1:8080", "listen address: `unix:PATH` (production) or loopback HOST:PORT (development)")
+	dbPath := fs.String("db", "", "SQLite database `FILE` (created if missing)")
 	devUser := fs.String("dev-user", "", "development only: treat every request as logged in as `NAME`")
 	if err := fs.Parse(args); err != nil {
 		return 2
 	}
+	if *dbPath == "" {
+		fmt.Fprintln(stderr, "sucrose serve: -db FILE is required")
+		return 2
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+	// Closing the store at the end checkpoints the WAL into the .db file.
+	defer st.Close()
 
 	ln, err := listen(*addr)
 	if err != nil {
@@ -59,7 +84,13 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	// The first stdout line tells scripts and tests the real address (useful with port 0).
 	fmt.Fprintf(stdout, "listening on %s\n", ln.Addr())
 
-	user := func(*http.Request) string { return *devUser }
+	// st.UserHash is a method value: the function UserHash bound to this store,
+	// so auth can look users up without knowing about SQLite.
+	user := auth.NewLogins(st.UserHash).User
+	if *devUser != "" {
+		fmt.Fprintf(stderr, "sucrose: WARNING: -dev-user %s: every request is logged in, for development only\n", *devUser)
+		user = func(*http.Request) string { return *devUser }
+	}
 	srv := &http.Server{
 		Handler:           app.New(app.Config{User: user}),
 		ReadHeaderTimeout: 10 * time.Second,
@@ -144,4 +175,75 @@ func listenUnix(path string) (net.Listener, error) {
 		return nil, err
 	}
 	return ln, nil
+}
+
+// userCommand handles "sucrose user add|delete -db FILE NAME".
+func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+	if len(args) == 0 || (args[0] != "add" && args[0] != "delete") {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	action := args[0]
+	fs := flag.NewFlagSet("user "+action, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	dbPath := fs.String("db", "", "SQLite database `FILE`")
+	if err := fs.Parse(args[1:]); err != nil {
+		return 2
+	}
+	if *dbPath == "" || fs.NArg() != 1 {
+		fmt.Fprintln(stderr, usage)
+		return 2
+	}
+	name := fs.Arg(0)
+	// Basic auth sends "name:password", so a colon cannot be part of a name.
+	if strings.ContainsAny(name, ":\r\n") || strings.TrimSpace(name) != name {
+		fmt.Fprintf(stderr, "sucrose: invalid user name %q (no colon, line breaks or surrounding spaces)\n", name)
+		return 1
+	}
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+	defer st.Close()
+
+	if action == "delete" {
+		err := st.DeleteUser(name, "cli")
+		if errors.Is(err, store.ErrNotFound) {
+			fmt.Fprintf(stderr, "sucrose: user %s not found\n", name)
+			return 1
+		}
+		if err != nil {
+			fmt.Fprintln(stderr, "sucrose:", err)
+			return 1
+		}
+		fmt.Fprintf(stdout, "user %s deleted\n", name)
+		return 0
+	}
+
+	// The password comes from stdin, never from the command line, where it
+	// would show up in "ps" and the shell history.
+	password, err := bufio.NewReader(stdin).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		fmt.Fprintln(stderr, "sucrose: reading password:", err)
+		return 1
+	}
+	password = strings.TrimRight(password, "\r\n")
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+	created, err := st.SetUser(name, hash, "cli")
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+	if created {
+		fmt.Fprintf(stdout, "user %s added\n", name)
+	} else {
+		fmt.Fprintf(stdout, "user %s: password changed\n", name)
+	}
+	return 0
 }
