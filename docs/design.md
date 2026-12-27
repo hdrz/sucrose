@@ -73,6 +73,9 @@ browser ──web login─────────────┘               
 
 ## Identity and permissions
 
+Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
+
+
 - **API subjects** (AAPS phones, xDrip+). Decisions (maintainer, 2026-12-27):
   - Two built-in roles, no custom permissions for now:
     `uploader` = `*` (the master phone: everything, `settings` included, for client
@@ -101,12 +104,15 @@ browser ──web login─────────────┘               
   `X-Forwarded-For` from Caddy. Revisit in PR 12 (ops).
 - **v1 secret**: xDrip+ sends `api-secret: <sha1 hex>`; only that hash is stored. Grants
   read access to the v1 subset only.
+  `set-secret` refuses a secret under 12 characters and warns below 60 bits of entropy,
+  as Nightscout does for `API_SECRET` (maintainer, 2026-12-27).
 - **Web pages**: sucrose's own basic auth, `users` table with bcrypt hashes. Read-only
   pages to start with. Decisions (maintainer, 2026-12-24):
   - `sucrose user add -db FILE NAME` reads the password from stdin; run again for an
     existing name to change the password. `sucrose user delete -db FILE NAME`.
     Both are audited.
-  - Passwords: at least 6 characters, no other rules (to revisit later).
+  - Passwords: at least 6 characters, no other rules, while developing; revisit before
+    the first deployment (maintainer, 2026-12-27).
   - bcrypt costs ~50–80 ms per check and basic auth sends the password on every
     request, so verified logins are cached in memory for 10 minutes. Each request still
     reads the user's stored hash (cheap); the cache key is SHA-256 of name + password +
