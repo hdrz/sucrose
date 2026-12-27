@@ -41,10 +41,27 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 
 ## Operations
 
+`/version` and `/status` (Nightscout 15.0.9, API 3.0.5), checked in both sources
+2026-12-27:
+- Body `{"status":200,"result":{"version","apiVersion","srvDate","storage":{"storage",
+  "version"},"apiPermissions"}}`. `apiPermissions` maps each collection to letters from
+  `crud`. Nightscout leaves out collections without rights, but AAPS's parser **needs all
+  six keys** (`devicestatus entries food profile settings treatments`), so sucrose always
+  sends all six (`""` for none). AAPS ignores unknown keys and does not check the
+  version.
+- AAPS always sends `Authorization: Bearer <jwt>` (plain `Bearer` before it has one),
+  and refreshes the JWT once on `401` **or** `403`. A refresh answered with `401` means
+  "invalid token". It also sends `Date: <epoch ms>`; current Nightscout does not check
+  it.
+- When `/status` does not show full rights, AAPS asks
+  `GET /api/v2/authorization/debug/check/api:settings:create` (and `…:update`):
+  `200 {"check":true}` or `401 {"status":401,"message":"Unauthorized",
+  "description":"Invalid/Missing"}`.
+
 | Op | Request | Notes |
 |---|---|---|
 | VERSION | `GET /version` | public; `version`, `apiVersion`, `srvDate`, storage |
-| STATUS | `GET /status` | as VERSION + `apiPermissions` |
+| STATUS | `GET /status` | as VERSION + `apiPermissions` (see below) |
 | LAST MODIFIED | `GET /lastModified` | `result.srvDate` + `result.collections.<col>` = last change (ms) |
 | SEARCH | `GET /<col>?filters&sort…&limit&skip&fields` | only valid (not deleted) docs |
 | READ | `GET /<col>/<identifier>` | `404` unknown, `410` deleted; `If-Modified-Since` → `304` |
