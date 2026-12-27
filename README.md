@@ -37,6 +37,21 @@ login instead, add a user and leave out `-dev-user`:
 | `sucrose user add -db FILE NAME` | add a user, or change its password; password from stdin, at least 6 characters |
 | `sucrose user delete -db FILE NAME` | remove a user; a running server notices at once |
 
+## Phones and followers (API subjects)
+
+AAPS and xDrip+ log in with an access token. Give each device its own subject:
+
+| Command | Effect |
+|---|---|
+| `sucrose subject add -db FILE NAME uploader` | the master phone (AAPS uploading): may do everything |
+| `sucrose subject add -db FILE NAME follower` | AAPS or xDrip+ following: reads everything, uses client control |
+| `sucrose subject list -db FILE` | names and roles |
+| `sucrose subject token -db FILE NAME` | a new token for a lost or leaked one; the old one stops working |
+| `sucrose subject delete -db FILE NAME` | remove a device; it is locked out at once |
+
+`add` and `token` print the access token (`name-0123456789abcdef`) **once**; sucrose
+keeps only a hash of it. Enter it in AAPS (NSClient v3: URL and access token).
+
 ## Run (production)
 
 sucrose runs as a systemd service behind Caddy and listens on a Unix socket:

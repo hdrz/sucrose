@@ -5,11 +5,14 @@
 //	sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
 //	sucrose user add -db FILE NAME      (password from stdin)
 //	sucrose user delete -db FILE NAME
+//	sucrose subject add -db FILE NAME ROLE   (prints the access token once)
+//	sucrose subject list|token|delete -db FILE [NAME]
 package main
 
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
 	"errors"
 	"flag"
 	"fmt"
@@ -24,13 +27,18 @@ import (
 
 	"sucrose/internal/app"
 	"sucrose/internal/auth"
+	"sucrose/internal/nsapi"
 	"sucrose/internal/store"
 )
 
 const usage = `usage: sucrose COMMAND
   sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
   sucrose user add -db FILE NAME      (reads the password from stdin)
-  sucrose user delete -db FILE NAME`
+  sucrose user delete -db FILE NAME
+  sucrose subject add -db FILE NAME ROLE   (ROLE: uploader or follower; prints the access token)
+  sucrose subject list -db FILE
+  sucrose subject token -db FILE NAME      (new access token; the old one stops working)
+  sucrose subject delete -db FILE NAME`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -47,6 +55,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return serve(args[1:], stdout, stderr)
 	case "user":
 		return userCommand(args[1:], stdin, stdout, stderr)
+	case "subject":
+		return subjectCommand(args[1:], stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "sucrose: unknown command %q\n%s\n", args[0], usage)
 		return 2
@@ -76,6 +86,23 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	// Closing the store at the end checkpoints the WAL into the .db file.
 	defer st.Close()
 
+	// The JWT signing key: 32 random bytes, made on the first start and kept in
+	// the database, so JWTs stay valid across restarts.
+	jwtKey, err := st.Key("jwt", func() ([]byte, error) {
+		key := make([]byte, 32)
+		_, err := rand.Read(key)
+		return key, err
+	})
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+	sqliteVersion, err := st.SQLiteVersion()
+	if err != nil {
+		fmt.Fprintln(stderr, "sucrose:", err)
+		return 1
+	}
+
 	ln, err := listen(*addr)
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose:", err)
@@ -91,8 +118,17 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "sucrose: WARNING: -dev-user %s: every request is logged in, for development only\n", *devUser)
 		user = func(*http.Request) string { return *devUser }
 	}
+	// One handler for everything: /api/… goes to the Nightscout API, the rest to
+	// the web pages. The longest matching pattern wins.
+	mux := http.NewServeMux()
+	mux.Handle("/api/", nsapi.New(nsapi.Config{
+		Subject:        st.SubjectByTokenHash,
+		JWTKey:         jwtKey,
+		StorageVersion: sqliteVersion,
+	}))
+	mux.Handle("/", app.New(app.Config{User: user}))
 	srv := &http.Server{
-		Handler:           app.New(app.Config{User: user}),
+		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
