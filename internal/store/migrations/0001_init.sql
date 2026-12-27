@@ -33,15 +33,15 @@ CREATE TABLE users (
 
 -- API clients (AAPS phones, xDrip+).
 CREATE TABLE subjects (
-  name         TEXT PRIMARY KEY,
-  access_token TEXT NOT NULL UNIQUE,         -- <name>-<16 hex>
-  roles        TEXT NOT NULL                 -- space-separated role names
+  name       TEXT PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,           -- SHA-256 hex of the access token <name>-<16 hex>
+  roles      TEXT NOT NULL                   -- role name: uploader or follower
 );
 
 -- Server secrets: JWT signing key, v1 API secret hash.
 CREATE TABLE keys (
   name  TEXT PRIMARY KEY,
-  value TEXT NOT NULL
+  value TEXT NOT NULL                        -- hex
 );
 
 -- Every update, patch and delete, and every admin action (design.md, "Audit").
@@ -49,7 +49,7 @@ CREATE TABLE audit_log (
   id          INTEGER PRIMARY KEY,
   at          INTEGER NOT NULL,              -- epoch ms
   who         TEXT    NOT NULL,              -- subject, web user or "cli"
-  action      TEXT    NOT NULL,              -- e.g. user.add, user.password, user.delete
+  action      TEXT    NOT NULL,              -- e.g. user.add, subject.token, key.create
   collection  TEXT    NOT NULL,              -- docs collection, or users / subjects / keys
   identifier  TEXT    NOT NULL,
   before_json TEXT,                          -- NULL for a create
