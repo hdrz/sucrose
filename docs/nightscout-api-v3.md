@@ -224,13 +224,26 @@ Content-Type: application/json
 → 201 {"status":201, "identifier":"…", "lastModified":1766577601234}
 ```
 
-- The server computes `identifier`; if the client sends a different one, Nightscout
-  only logs a warning. sucrose does the same.
-- A POST with the same `device` + `date` + `eventType` updates the existing doc
-  (`200`, `isDeduplication:true`) instead of adding a second one, so client retries
-  are safe.
-- Nightscout HTML-sanitises text fields (except in `settings`); sucrose stores documents
-  as sent and escapes on output (`html/template`).
+- `identifier`: a client-sent one is **kept** (Nightscout only logs a warning when it
+  differs); otherwise it is the UUID v5 (namespace bytes `NightscoutRocks!`) of
+  `device + "_" + date [+ "_" + eventType]`, with JavaScript's text for a missing device
+  (`"undefined"`) and `date` already normalised to ms.
+- A POST whose identifier is already stored replaces that doc (`200`,
+  `isDeduplication:true`, `Location`; needs `update` permission, immutable fields must
+  match, read-only docs → `422`) instead of adding a second one, so client retries are
+  safe. Nightscout also matches docs **without** an identifier by fallback fields (v1
+  data); sucrose stores none, so it matches by identifier only (maintainer, 2026-12-27).
+- Before validation, `date` (or else `created_at`) is normalised: ms, seconds (a value
+  below 2000-01-01 as ms), a number in a string, ISO 8601 or RFC 2822 → `date` in ms,
+  `created_at` as UTC ISO with ms, `utcOffset` from the string's zone (server zone for a
+  number) when missing. Then `date > 946684800000`, `utcOffset` within ±1440, `app` a
+  non-empty string, or `400`.
+- Server fields: `srvCreated` and `srvModified` (unique and never decreasing, so HISTORY
+  never skips a write), `subject` = the caller's subject name.
+- Deliberate differences: Nightscout HTML-sanitises text fields; sucrose stores documents
+  as sent (numbers keep their exact text) and escapes on output. Nightscout's
+  treatment-duration normalisation on replace (adds `endmills`,
+  `durationInMilliseconds`, rounds `duration`) is not copied. JSON only: CSV/XML → `406`.
 
 ## Nightscout server settings sucrose mirrors
 

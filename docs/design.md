@@ -120,6 +120,20 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
     CLI (a separate process) takes effect on the next request.
   - `-dev-user NAME` stays, for development only.
 
+## v3 create and read (maintainer, 2026-12-27)
+
+- CREATE and READ for all six collections in one code path; a POST matching a stored
+  identifier replaces it (`200`, `isDeduplication`) and is audited as an update with
+  before/after JSON. Collection specifics (settings, profile, food) in PR 7.
+- Identifiers copied exactly from Nightscout (quirks included); dedup by identifier
+  only.
+- `srvModified` is computed inside the write transaction as
+  `max(now, highest stored + 1)`: no in-memory state, safe across restarts and a clock
+  set back.
+- Documents are stored as received (no HTML stripping; may change after deployment).
+  Date normalisation and validation as Nightscout. JSON only. One object per POST,
+  body at most 1 MB.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
