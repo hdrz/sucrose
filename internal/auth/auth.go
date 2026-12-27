@@ -1,5 +1,6 @@
-// Package auth decides who a request comes from. For now: web-page users with
-// basic auth. API subjects, JWTs and the v1 secret follow in later PRs.
+// Package auth decides who a request comes from: web-page users with basic auth
+// (this file) and API clients with access tokens and JWTs (api.go). The v1
+// secret follows in a later PR.
 // It contains no SQL; the user table is reached through a lookup function.
 package auth
 
