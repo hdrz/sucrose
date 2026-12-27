@@ -162,3 +162,32 @@ func TestSubjectDeleteLocksOutItsJWTAtOnce(t *testing.T) {
 		t.Errorf("second delete: exit %d, stderr %q", code, stderr)
 	}
 }
+
+func TestFollowerReadsAndUsesSettingsOnly(t *testing.T) {
+	db := tempDB(t)
+	token := addSubject(t, db, "parent", "follower")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	base := "http://" + s.addr
+	jwt, code := requestJWT(t, base, token)
+	if code != 200 {
+		t.Fatalf("request JWT: %d", code)
+	}
+
+	code, body := apiGet(t, base+"/api/v3/status", jwt)
+	perms, _ := body["result"].(map[string]any)["apiPermissions"].(map[string]any)
+	if code != 200 || perms["entries"] != "r" || perms["treatments"] != "r" || perms["settings"] != "crud" {
+		t.Errorf("status: %d %v; want r everywhere, crud on settings", code, body)
+	}
+
+	cases := map[string]int{
+		"api:settings:create":   200,
+		"api:settings:update":   200,
+		"api:treatments:create": 401,
+		"api:entries:delete":    401,
+	}
+	for perm, want := range cases {
+		if code, _ := apiGet(t, base+"/api/v2/authorization/debug/check/"+perm, jwt); code != want {
+			t.Errorf("debug/check %s: %d, want %d", perm, code, want)
+		}
+	}
+}
