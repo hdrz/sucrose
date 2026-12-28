@@ -113,13 +113,8 @@ func parseSearch(query url.Values) (store.Search, []string, error) {
 		return q, nil, badFieldName
 	}
 
-	q.Limit = maxLimit
-	if s := query.Get("limit"); s != "" {
-		n, err := strconv.Atoi(strings.TrimSpace(s))
-		if !limitDigits.MatchString(s) || err != nil || n < 1 || n > maxLimit {
-			return q, nil, badParam("Parameter limit out of tolerance")
-		}
-		q.Limit = n
+	if q.Limit, err = parseLimit(query); err != nil {
+		return q, nil, err
 	}
 	if s := query.Get("skip"); s != "" {
 		m := skipNumber.FindStringSubmatch(s)
@@ -131,16 +126,66 @@ func parseSearch(query url.Values) (store.Search, []string, error) {
 		}
 	}
 
-	var fields []string
-	if s := query.Get("fields"); s != "" && s != "_all" {
-		fields = strings.Split(s, ",")
-		for _, f := range fields {
-			if !nsdoc.ValidFieldName(f) {
-				return q, nil, badFieldName
-			}
+	fields, err := parseFields(query)
+	return q, fields, err
+}
+
+// parseLimit reads limit: 1 to maxLimit, maxLimit when not given.
+func parseLimit(query url.Values) (int, error) {
+	s := query.Get("limit")
+	if s == "" {
+		return maxLimit, nil
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(s))
+	if !limitDigits.MatchString(s) || err != nil || n < 1 || n > maxLimit {
+		return 0, badParam("Parameter limit out of tolerance")
+	}
+	return n, nil
+}
+
+// parseFields reads fields: nil for whole documents.
+func parseFields(query url.Values) ([]string, error) {
+	s := query.Get("fields")
+	if s == "" || s == "_all" {
+		return nil, nil
+	}
+	fields := strings.Split(s, ",")
+	for _, f := range fields {
+		if !nsdoc.ValidFieldName(f) {
+			return nil, badFieldName
 		}
 	}
-	return q, fields, nil
+	return fields, nil
+}
+
+// projected returns the documents as JSON for a result list, cut down to
+// fields when fields is not nil.
+func projected(docs [][]byte, fields []string) ([]json.RawMessage, error) {
+	// json.RawMessage is JSON that is sent as it is, without decoding.
+	result := make([]json.RawMessage, 0, len(docs)) // not nil: an empty result is [], not null
+	for _, d := range docs {
+		if fields != nil {
+			doc, err := nsdoc.Decode(bytes.NewReader(d))
+			if err != nil {
+				return nil, err
+			}
+			nsdoc.Project(doc, fields)
+			if d, err = json.Marshal(doc); err != nil {
+				return nil, err
+			}
+		}
+		result = append(result, d)
+	}
+	return result, nil
+}
+
+// readPermission is the permission to read collection; settings may hold
+// secrets, so reading them in bulk needs admin (as Nightscout).
+func readPermission(col string) string {
+	if col == "settings" {
+		return "api:settings:admin"
+	}
+	return "api:" + col + ":read"
 }
 
 // search: GET /api/v3/{collection}.
@@ -163,10 +208,7 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	perm := "api:" + col + ":read"
-	if col == "settings" {
-		perm = "api:settings:admin" // as Nightscout: settings may hold secrets
-	}
+	perm := readPermission(col)
 	if !auth.Permitted(c.permissions, perm) {
 		writeDocError(w, missingPermission(perm))
 		return
@@ -183,22 +225,10 @@ func (a *api) search(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// json.RawMessage is JSON that is sent as it is, without decoding.
-	result := make([]json.RawMessage, 0, len(docs)) // not nil: an empty result is [], not null
-	for _, d := range docs {
-		if fields != nil {
-			doc, err := nsdoc.Decode(bytes.NewReader(d))
-			if err != nil {
-				internalError(w, err)
-				return
-			}
-			nsdoc.Project(doc, fields)
-			if d, err = json.Marshal(doc); err != nil {
-				internalError(w, err)
-				return
-			}
-		}
-		result = append(result, d)
+	result, err := projected(docs, fields)
+	if err != nil {
+		internalError(w, err)
+		return
 	}
 	writeJSON(w, http.StatusOK, struct {
 		Status int               `json:"status"`
