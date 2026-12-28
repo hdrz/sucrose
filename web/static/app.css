@@ -66,6 +66,10 @@ button {
 }
 button[aria-pressed="true"] { background: var(--button-on); color: var(--button-on-fg); }
 .chart { margin-top: 12px; width: 100%; }
+/* dragging sideways pans the graph; vertical swipes still scroll the page */
+.chart .u-over { touch-action: pan-y; cursor: grab; }
+.chart .u-over:active { cursor: grabbing; }
+.readout { min-height: 1.4em; margin: 4px 0 0; color: var(--muted); font-size: 14px; }
 .error { color: var(--low); min-height: 1.4em; margin: 6px 0 0; }
 .status { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 8px; margin: 16px 0 0; }
 .status div { background: var(--button); border-radius: 6px; padding: 8px 10px; }

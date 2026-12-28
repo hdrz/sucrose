@@ -66,7 +66,49 @@
   const STALE_MS = 10 * 60 * 1000;
   const HOURS = [3, 6, 12, 24, 48, 168];
 
-  const lib = { MMOL, toUnit, formatBG, unitLabel, rangeOf, arrowOf, formatDelta, ageText, HOURS };
+  // fetchHours: at least a day is fetched, so the graph can be dragged back.
+  function fetchHours(hours) {
+    return Math.max(hours, 24);
+  }
+
+  // liveView is the shown window (epoch seconds): the last `hours` up to `to`.
+  function liveView(to, hours) {
+    return { min: to - hours * 3600, max: to };
+  }
+
+  // panView moves view by dt seconds, kept inside bounds (the fetched data).
+  function panView(view, dt, bounds) {
+    const width = view.max - view.min;
+    let min = view.min + dt;
+    min = Math.max(bounds.min, Math.min(min, bounds.max - width));
+    return { min, max: min + width };
+  }
+
+  // near returns the indexes of times within tol seconds of t.
+  function near(times, t, tol) {
+    const out = [];
+    for (let i = 0; i < times.length; i++) {
+      if (Math.abs(times[i] - t) <= tol) out.push(i);
+    }
+    return out;
+  }
+
+  // readoutText describes the moment t (epoch seconds) for the line under
+  // the graph: the glucose there and any carbs, bolus or SMB nearby.
+  function readoutText(t, glucose, carbs, bolus, unit, tol, timeText) {
+    const parts = [timeText];
+    if (glucose != null) parts.push(formatBG(glucose, unit) + " " + unitLabel(unit));
+    for (const i of near(carbs.t, t, tol)) parts.push("carbs " + Math.round(carbs.g[i]) + " g");
+    for (const i of near(bolus.t, t, tol)) {
+      parts.push((bolus.smb[i] ? "SMB " : "bolus ") + Number(bolus.u[i].toFixed(2)) + " U");
+    }
+    return parts.join(" · ");
+  }
+
+  const lib = {
+    MMOL, toUnit, formatBG, unitLabel, rangeOf, arrowOf, formatDelta, ageText, HOURS,
+    fetchHours, liveView, panView, near, readoutText,
+  };
   globalThis.sucroseLib = lib;
   if (typeof document === "undefined") return; // loaded by the Node tests
 
@@ -104,6 +146,10 @@
   if (HOURS.indexOf(hours) < 0) hours = 6;
   let data = null; // the last /data answer
   let chart = null;
+  // view is the shown window (epoch seconds). live: it follows "now"; dragging
+  // the graph back stops that, a double click starts it again.
+  let view = null;
+  let live = true;
 
   const $ = (id) => document.getElementById(id);
 
@@ -117,7 +163,7 @@
 
   async function load() {
     try {
-      const resp = await fetch("/data?hours=" + hours, { cache: "no-store" });
+      const resp = await fetch("/data?hours=" + fetchHours(hours), { cache: "no-store" });
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       data = await resp.json();
       setText("error", "");
@@ -130,6 +176,14 @@
 
   function render() {
     if (!data) return;
+    const bounds = { min: data.from / 1000, max: data.to / 1000 };
+    const width = hours * 3600;
+    if (live || !view || view.max - view.min !== width) {
+      view = liveView(bounds.max, hours);
+      live = true;
+    } else {
+      view = panView(view, 0, bounds); // a refresh keeps a dragged view, inside the new data
+    }
     renderCurrent();
     renderStatus();
     renderChart();
@@ -196,8 +250,10 @@
     ctx.beginPath();
     ctx.rect(u.bbox.left, u.bbox.top, u.bbox.width, u.bbox.height);
     ctx.clip();
+    const left = u.bbox.left, right = u.bbox.left + u.bbox.width;
     for (let i = 0; i < g.t.length; i++) {
       const x = u.valToPos(g.t[i], "x", true);
+      if (x < left - radius || x > right + radius) continue; // outside the shown window
       const y = u.valToPos(g.v[i], "y", true);
       ctx.fillStyle = colors[rangeOf(g.v[i], data.ranges)];
       ctx.beginPath();
@@ -254,7 +310,7 @@
     const opts = {
       ...chartSize(),
       scales: {
-        x: { time: true, range: () => [data.from / 1000, data.to / 1000] },
+        x: { time: true, range: () => [view.min, view.max] },
         y: { range: (u, min, max) => [Math.min(40, min ?? 40), Math.max(300, (max ?? 0) + 20)] },
       },
       axes: [
@@ -274,11 +330,61 @@
           value: (u, v) => formatBG(v, unit),
         },
       ],
+      legend: { show: false }, // the readout line under the graph replaces it
       cursor: { points: { show: false }, drag: { x: false, y: false } },
-      hooks: { drawClear: [drawBand], draw: [drawDots, drawMarkers] },
+      hooks: { drawClear: [drawBand], draw: [drawDots, drawMarkers], setCursor: [showReadout], ready: [enablePan] },
     };
     if (chart) chart.destroy();
     chart = new uPlot(opts, [data.glucose.t, data.glucose.v], el);
+    setText("readout", "Hover or tap the graph for values; drag it sideways to go back.");
+  }
+
+  // showReadout names the values under the cursor: glucose, and carbs, bolus
+  // or SMB within about 8 pixels (at least 5 minutes) of it.
+  function showReadout(u) {
+    const idx = u.cursor.idx;
+    const left = u.cursor.left;
+    if (left == null || left < 0) return;
+    const t = u.posToVal(left, "x");
+    const tol = Math.max(300, ((view.max - view.min) / u.bbox.width) * uPlot.pxRatio * 8);
+    const glucose = idx != null && Math.abs(data.glucose.t[idx] - t) <= tol ? data.glucose.v[idx] : null;
+    const at = new Date(t * 1000);
+    const time = hours > 24
+      ? at.toLocaleString([], { weekday: "short", hour: "2-digit", minute: "2-digit" })
+      : at.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    setText("readout", readoutText(t, glucose, data.carbs, data.bolus, unit, tol, time));
+  }
+
+  // enablePan lets the mouse or a finger drag the graph sideways. Pointer
+  // events cover both; "touch-action: pan-y" in the CSS keeps vertical
+  // scrolling of the page working on a phone.
+  function enablePan(u) {
+    const over = u.over; // uPlot's element on top of the plot area
+    let startX = null;
+    let startView = null;
+    over.addEventListener("pointerdown", (e) => {
+      startX = e.clientX;
+      startView = view;
+      over.setPointerCapture(e.pointerId); // keep getting moves outside the element
+    });
+    over.addEventListener("pointermove", (e) => {
+      if (startX == null) return;
+      const secondsPerPixel = (startView.max - startView.min) / over.clientWidth;
+      const bounds = { min: data.from / 1000, max: data.to / 1000 };
+      view = panView(startView, -(e.clientX - startX) * secondsPerPixel, bounds);
+      live = view.max >= bounds.max;
+      u.setScale("x", { min: view.min, max: view.max });
+    });
+    const end = () => {
+      startX = null;
+    };
+    over.addEventListener("pointerup", end);
+    over.addEventListener("pointercancel", end);
+    over.addEventListener("dblclick", () => {
+      live = true;
+      view = liveView(data.to / 1000, hours);
+      u.setScale("x", { min: view.min, max: view.max });
+    });
   }
 
   // ---------------------------------------------------------------- controls
@@ -293,6 +399,7 @@
   document.querySelectorAll("[data-hours]").forEach((b) => {
     b.addEventListener("click", () => {
       hours = Number(b.dataset.hours);
+      live = true;
       setPref("hours", String(hours));
       markButtons();
       load();

@@ -45,3 +45,33 @@ test("age text", () => {
   assert.equal(lib.ageText(now - 3 * 3600000, now), "3 h ago");
   assert.equal(lib.ageText(now - 3 * 86400000, now), "3 days ago");
 });
+
+test("at least a day is fetched", () => {
+  assert.equal(lib.fetchHours(3), 24);
+  assert.equal(lib.fetchHours(24), 24);
+  assert.equal(lib.fetchHours(168), 168);
+});
+
+test("the shown window and dragging it", () => {
+  const to = 100000;
+  const bounds = { min: to - 24 * 3600, max: to };
+  const view = lib.liveView(to, 3);
+  assert.deepEqual({ ...view }, { min: to - 3 * 3600, max: to });
+  // back one hour
+  assert.deepEqual({ ...lib.panView(view, -3600, bounds) }, { min: to - 4 * 3600, max: to - 3600 });
+  // not past now
+  assert.deepEqual({ ...lib.panView(view, 600, bounds) }, { ...view });
+  // not before the fetched data
+  assert.deepEqual({ ...lib.panView(view, -48 * 3600, bounds) }, { min: bounds.min, max: bounds.min + 3 * 3600 });
+});
+
+test("the hover readout names glucose, carbs, bolus and SMB nearby", () => {
+  const carbs = { t: [1000, 5000], g: [45, 10] };
+  const bolus = { t: [1030, 2000], u: [4.5, 0.25], smb: [false, true] };
+  assert.equal(lib.readoutText(1000, 121, carbs, bolus, "mgdl", 150, "14:05"),
+    "14:05 · 121 mg/dL · carbs 45 g · bolus 4.5 U");
+  assert.equal(lib.readoutText(2000, 180, carbs, bolus, "mmol", 150, "14:22"),
+    "14:22 · 10.0 mmol/L · SMB 0.25 U");
+  assert.equal(lib.readoutText(3000, null, carbs, bolus, "mgdl", 150, "14:39"), "14:39");
+  assert.deepEqual([...lib.near([1, 5, 9], 6, 1)], [1]);
+});
