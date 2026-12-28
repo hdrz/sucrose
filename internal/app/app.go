@@ -7,12 +7,15 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"path"
+	"strconv"
 	"time"
 
+	"sucrose/internal/guard"
 	"sucrose/internal/store"
 	"sucrose/web"
 )
@@ -36,6 +39,14 @@ type Config struct {
 
 	// Data is the store.
 	Data Data
+
+	// Guard delays an address after failed logins; nil for none.
+	Guard *guard.Throttle
+
+	// Known tells whether a request's credentials are already known to be
+	// right (the login cache, or the development user): no guess, so no delay.
+	// nil: none are.
+	Known func(*http.Request) bool
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
@@ -75,7 +86,14 @@ func New(cfg Config) http.Handler {
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
 	mux.Handle("POST /settings", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveSettings)))
 	mux.HandleFunc("GET /static/{file}", p.serveStatic)
-	return p.loginRequired(mux)
+	// robots.txt is the one answer without login: search engines stay out.
+	outer := http.NewServeMux()
+	outer.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "User-agent: *\nDisallow: /\n")
+	})
+	outer.Handle("/", p.loginRequired(mux))
+	return outer
 }
 
 // loginRequired asks for the login on every path, and sets the security
@@ -86,10 +104,36 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		if p.User(r) == "" {
-			// Ask the browser to show its login dialog.
+		// Ask the browser to show its login dialog, with why.
+		challenge := func(text string) {
 			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)
-			http.Error(w, "login required", http.StatusUnauthorized)
+			http.Error(w, text, http.StatusUnauthorized)
+		}
+		if p.Known != nil && p.Known(r) { // verified recently: no guess (the page's parallel loads)
+			next.ServeHTTP(w, r)
+			return
+		}
+		// Only a name and password that were sent are an attempt; a request
+		// without them is the browser asking for the dialog.
+		name, _, sent := r.BasicAuth()
+		key := guard.WebKey(guard.Client(r))
+		if sent {
+			if ok, wait := p.Guard.Begin(key); !ok {
+				// 401 with the dialog, not 429: the browser asks again once the wait is over.
+				h.Set("Retry-After", strconv.Itoa(guard.RetryAfter(wait)))
+				challenge(guard.TooManyText(wait) + ".")
+				return
+			}
+		}
+		user := p.User(r)
+		if sent && user == "" {
+			wait := p.Guard.Fail(key)
+			log.Printf("auth: failed web login from %s for user %q (next try in %s)", guard.Client(r), guard.Shorten(name), wait)
+		} else if sent {
+			p.Guard.Done(key)
+		}
+		if user == "" {
+			challenge("login required")
 			return
 		}
 		next.ServeHTTP(w, r)

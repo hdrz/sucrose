@@ -133,8 +133,12 @@ func jwtSignature(key []byte, unsigned string) string {
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
 
-// ErrBadJWT is returned by VerifyJWT for any JWT it does not accept.
-var ErrBadJWT = errors.New("bad or expired JWT")
+// ErrBadJWT is returned by VerifyJWT for a JWT it did not make (or garbled).
+var ErrBadJWT = errors.New("bad JWT")
+
+// ErrExpiredJWT is returned by VerifyJWT for a JWT it made that has expired.
+// Unlike a bad one it is no sign of guessing: a client renews it then.
+var ErrExpiredJWT = errors.New("expired JWT")
 
 // VerifyJWT checks a JWT made by SignJWT with key and returns its access token.
 // Only our own header is accepted, so a JWT claiming another algorithm (such as
@@ -157,7 +161,7 @@ func VerifyJWT(key []byte, jwt string, now time.Time) (accessToken string, err e
 		return "", ErrBadJWT
 	}
 	if now.Unix() >= p.Exp {
-		return "", ErrBadJWT
+		return "", ErrExpiredJWT
 	}
 	return p.AccessToken, nil
 }

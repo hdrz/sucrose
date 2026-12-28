@@ -144,8 +144,13 @@ func TestJWTRejected(t *testing.T) {
 		"access token":      {"phone-0123456789abcdef", now},
 	}
 	for name, c := range cases {
-		if got, err := auth.VerifyJWT(jwtKey, c.jwt, c.now); err == nil {
-			t.Errorf("%s: VerifyJWT = %q, nil; want an error", name, got)
+		got, err := auth.VerifyJWT(jwtKey, c.jwt, c.now)
+		want := auth.ErrBadJWT
+		if name == "expired" {
+			want = auth.ErrExpiredJWT // our own JWT, only old: no sign of guessing
+		}
+		if err != want {
+			t.Errorf("%s: VerifyJWT = %q, %v; want %v", name, got, err, want)
 		}
 	}
 }

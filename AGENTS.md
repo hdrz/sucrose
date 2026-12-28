@@ -150,6 +150,11 @@ Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of S
   `.claude/tasks/` and `docs/design.md` when a decision changes.
 - **Local app** (after every change): `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o sucrose ./cmd/sucrose`
   (`-s -w` drops the debugger tables: 20 MB → 14 MB; stack traces still work).
+- **Before each release**: `go run golang.org/x/vuln/cmd/govulncheck@latest ./...`. If
+  vuln.go.dev is unreachable (as in this container), check each module of
+  `go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/sucrose`
+  against GitHub's advisory database and make sure the Go toolchain is the newest
+  patch release.
 - **Release binaries** (on request only): always build **both**, from the same commit, into `dist/`
   (git-ignored), then update `dist/BUILD.txt` (one line per binary: commit, date,
   branch if not merged) and `dist/SHA256SUMS`:

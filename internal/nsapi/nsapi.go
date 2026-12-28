@@ -8,10 +8,12 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
 	"sucrose/internal/store"
 )
 
@@ -50,6 +52,9 @@ type Config struct {
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
+
+	// Guard delays an address after failed authentication; nil for none.
+	Guard *guard.Throttle
 
 	// StorageVersion is reported by /version, e.g. the SQLite version.
 	StorageVersion string
@@ -139,16 +144,81 @@ const (
 )
 
 // errAuth is an authentication failure; message is what the client is told.
-type errAuth struct{ message string }
+// errAuth is a refused authentication. guess: a credential was sent and is
+// wrong, which counts against the address (guard.Throttle); a missing
+// credential or an expired JWT does not.
+type errAuth struct {
+	message string
+	guess   bool
+}
 
 func (e errAuth) Error() string { return e.message }
+
+// guarded runs an authentication check for the request's address and the
+// credential's subject (guard.APIKey), unless signed says the credential is a
+// JWT with our own signature: that cannot be a guess, so it is never delayed
+// and never counted. Otherwise: while the key must wait (or another attempt for
+// it is being checked) it answers 429 at once; a wrong credential counts and
+// is logged without the credential; anything else ends the attempt. refuse
+// answers an errAuth in the endpoint's own form.
+func (a *api) guarded(w http.ResponseWriter, r *http.Request, credential string, signed bool,
+	check func() (caller, error), refuse func(errAuth)) (caller, bool) {
+
+	key := guard.APIKey(guard.Client(r), credential)
+	if !signed {
+		if ok, wait := a.Guard.Begin(key); !ok {
+			tooManyFailures(w, wait)
+			return caller{}, false
+		}
+	}
+	c, err := check()
+	var authErr errAuth
+	if errors.As(err, &authErr) && authErr.guess && !signed { // errors.As: is err an errAuth? If so, copy it into authErr.
+		wait := a.Guard.Fail(key)
+		log.Printf("auth: failed API authentication from %s: %s (next try in %s)", guard.Client(r), authErr.message, wait)
+	} else if !signed {
+		a.Guard.Done(key)
+	}
+	if errors.As(err, &authErr) {
+		refuse(authErr)
+		return caller{}, false
+	}
+	if err != nil {
+		internalError(w, err)
+		return caller{}, false
+	}
+	return c, true
+}
+
+// signedByUs tells whether s is a JWT with our own signature, valid or
+// expired: nobody can guess one.
+func (a *api) signedByUs(s string) bool {
+	_, err := auth.VerifyJWT(a.JWTKey, s, a.Now())
+	return err == nil || errors.Is(err, auth.ErrExpiredJWT)
+}
+
+// bearer returns the JWT of an "Authorization: Bearer" header, or "".
+func bearer(r *http.Request) string {
+	scheme, jwt, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "bearer") {
+		return ""
+	}
+	return jwt
+}
+
+// tooManyFailures answers 429 with Retry-After, in the {status, message} form
+// all API versions use.
+func tooManyFailures(w http.ResponseWriter, wait time.Duration) {
+	w.Header().Set("Retry-After", strconv.Itoa(guard.RetryAfter(wait)))
+	v3Error(w, http.StatusTooManyRequests, guard.TooManyText(wait))
+}
 
 // bySubjectToken looks up the subject that owns accessToken.
 // It returns errAuth when there is none, or another error when the store fails.
 func (a *api) bySubjectToken(accessToken string) (caller, error) {
 	sub, err := a.Subject(auth.TokenHash(accessToken))
 	if errors.Is(err, store.ErrNotFound) {
-		return caller{}, errAuth{msgBadToken}
+		return caller{}, errAuth{msgBadToken, true}
 	}
 	if err != nil {
 		return caller{}, err
@@ -164,11 +234,11 @@ func (a *api) authenticate(r *http.Request) (caller, error) {
 	// Split into exactly two words; "bearer" in any case, as Nightscout's v3 does.
 	scheme, jwt, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "bearer") || jwt == "" || strings.Contains(jwt, " ") {
-		return caller{}, errAuth{msgMissingToken}
+		return caller{}, errAuth{msgMissingToken, false} // also AAPS's plain "Bearer" before its first login
 	}
 	accessToken, err := auth.VerifyJWT(a.JWTKey, jwt, a.Now())
 	if err != nil {
-		return caller{}, errAuth{msgBadToken}
+		return caller{}, errAuth{msgBadToken, !errors.Is(err, auth.ErrExpiredJWT)}
 	}
 	return a.bySubjectToken(accessToken)
 }
@@ -180,14 +250,10 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 	if fromJWT, err := auth.VerifyJWT(a.JWTKey, accessToken, a.Now()); err == nil {
 		accessToken = fromJWT
 	}
-	c, err := a.bySubjectToken(accessToken)
-	var authErr errAuth
-	if errors.As(err, &authErr) { // errors.As: is err an errAuth? If so, copy it into authErr.
-		v2Unauthorized(w)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	signed := a.signedByUs(r.PathValue("accessToken")) // renewing with our own JWT, even an expired one, is no guess
+	c, ok := a.guarded(w, r, accessToken, signed, func() (caller, error) { return a.bySubjectToken(accessToken) },
+		func(errAuth) { v2Unauthorized(w) })
+	if !ok {
 		return
 	}
 	jwt, iat, exp := auth.SignJWT(a.JWTKey, accessToken, a.Now())
@@ -203,14 +269,9 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 // debugCheck: GET /api/v2/authorization/debug/check/{permission} tells whether
 // the caller's JWT has the permission. AAPS asks it for the settings rights.
 func (a *api) debugCheck(w http.ResponseWriter, r *http.Request) {
-	c, err := a.authenticate(r)
-	var authErr errAuth
-	if errors.As(err, &authErr) {
-		v2Unauthorized(w)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	c, ok := a.guarded(w, r, bearer(r), a.signedByUs(bearer(r)), func() (caller, error) { return a.authenticate(r) },
+		func(errAuth) { v2Unauthorized(w) })
+	if !ok {
 		return
 	}
 	if !auth.Permitted(c.permissions, r.PathValue("permission")) {
@@ -254,14 +315,8 @@ func (a *api) version(w http.ResponseWriter, r *http.Request) {
 // collection ("crud" letters). All six collections are always listed, "" for
 // none: AAPS cannot read the answer when one is missing.
 func (a *api) status(w http.ResponseWriter, r *http.Request) {
-	c, err := a.authenticate(r)
-	var authErr errAuth
-	if errors.As(err, &authErr) {
-		v3Error(w, http.StatusUnauthorized, authErr.message)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	c, ok := a.v3Caller(w, r)
+	if !ok {
 		return
 	}
 	info := a.versionInfo()

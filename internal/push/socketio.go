@@ -7,9 +7,13 @@ package push
 
 import (
 	"encoding/json"
+	"errors"
+	"log"
 	"strings"
 
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
+	"sucrose/internal/store"
 )
 
 // collections are the six collections a socket may subscribe to.
@@ -124,8 +128,19 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 	if m.AccessToken == "" {
 		return map[string]any{"success": false, "message": msgBadToken}
 	}
+	// A wrong token counts against the address and the token's subject, as on the API.
+	key := guard.APIKey(s.client, m.AccessToken)
+	if ok, wait := h.cfg.Guard.Begin(key); !ok {
+		return map[string]any{"success": false, "message": guard.TooManyText(wait)}
+	}
 	hash := auth.TokenHash(m.AccessToken)
 	sub, err := h.cfg.Subject(hash)
+	if errors.Is(err, store.ErrNotFound) {
+		wait := h.cfg.Guard.Fail(key)
+		log.Printf("auth: failed socket subscribe from %s: bad access token (next try in %s)", s.client, wait)
+		return map[string]any{"success": false, "message": msgBadToken}
+	}
+	h.cfg.Guard.Done(key)
 	if err != nil {
 		return map[string]any{"success": false, "message": msgBadToken}
 	}

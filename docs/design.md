@@ -129,8 +129,9 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   - `sucrose user add -db FILE NAME` reads the password from stdin; run again for an
     existing name to change the password. `sucrose user delete -db FILE NAME`.
     Both are audited.
-  - Passwords: at least 6 characters, no other rules, while developing; revisit before
-    the first deployment (maintainer, 2026-12-27).
+  - Passwords: at least 10 characters, a warning below 60 bits (maintainer,
+    2026-12-28, PR 13; 6 while developing before that). Wrong ones delay the address
+    (see "Hardening").
   - bcrypt costs ~50–80 ms per check and basic auth sends the password on every
     request, so verified logins are cached in memory for 10 minutes. Each request still
     reads the user's stored hash (cheap); the cache key is SHA-256 of name + password +
@@ -229,6 +230,51 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
 - `sucrose set-secret -db FILE` reads the secret from stdin (≥ 12 characters, warning
   below 60 bits as Nightscout), stores only its SHA-1 (`keys`), audited;
   `sucrose clear-secret -db FILE` removes it.
+
+## Hardening (maintainer, 2026-12-28, PR 13)
+
+Compared with Nightscout first (it is readable by everyone by default, CSP off, and its
+failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
+
+- **Client address**: on the Unix socket (only Caddy can reach it) the last entry of
+  `X-Forwarded-For`; on TCP (development) the connection's address. IPv6 grouped by
+  /64. The same rule decides whether `X-Forwarded-Proto` is believed.
+- **Failed authentication delay** (review round 1, 2026-12-28). One delay list, with
+  keys that keep apart the web login (per address) and API/socket credentials (per
+  address and the subject a token names; `api-secret` has no name). A guess with a
+  token can only ever match the subject whose name it starts with, so a phone at home
+  with a stale token delays only guesses at its own subject, never the uploader or
+  the browser. After each wrong credential the key waits 1, 2, 4 … s, at most 5 min;
+  meanwhile the API answers **429** with `Retry-After` and the web login answers
+  **401 with the login dialog** and the same text (the server never sleeps). Only one
+  attempt per key is checked at a time, so guesses sent in parallel do not slip
+  through. A success does **not** reset the count (one valid credential could
+  otherwise reset it between guesses); a key is forgotten 30 minutes after its last
+  failure. A full table (10000 keys) drops the least punished entry.
+- **Never delayed and never counted**: a JWT with our own signature (valid or
+  expired, also when renewing with it, or when its subject was deleted), because
+  nobody can guess one, and AAPS sends one with every upload; a web login still in
+  the login cache (verified within 10 minutes); a missing credential; AAPS's plain
+  "Bearer". On the Unix socket a request without `X-Forwarded-For` gets the key
+  "local", logged once (Caddy must set the header).
+- Each failure is logged (time, address, user name or what was tried; never a
+  secret) to standard error, i.e. the systemd journal.
+- Web passwords: at least **10** characters, a warning below 60 bits (as the v1
+  secret). Existing passwords keep working.
+- `robots.txt` (`Disallow: /`, no login) and `X-Robots-Tag: noindex, nofollow` on
+  every answer; `Strict-Transport-Security: max-age=31536000` on answers that came over
+  HTTPS through Caddy.
+- Server: headers within 10 s, at most 16 KB of them; idle connections closed after
+  2 min; no write timeout (long-polls, websockets). No general rate limit (AAPS
+  uploads in bursts); Caddy can add one. No Fossil-style robot defences (nothing is
+  public).
+- `govulncheck` over the module now and before each release. 2026-12-28: vuln.go.dev
+  is blocked from the development container, so each module of the binary was
+  checked against GitHub's advisory database instead: no known vulnerabilities
+  (x/crypto v0.62.0 is past every fix, the newest in v0.52.0); Go 1.27.5 is the newest
+  patch release.
+- A replaced token used once more counts against that subject only, so a phone set up
+  again right after `subject token` may have to wait a moment.
 
 ## Data model
 

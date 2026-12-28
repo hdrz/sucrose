@@ -28,6 +28,7 @@ import (
 
 	"sucrose/internal/app"
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
 	"sucrose/internal/nsapi"
 	"sucrose/internal/push"
 	"sucrose/internal/store"
@@ -35,7 +36,7 @@ import (
 
 const usage = `usage: sucrose COMMAND
   sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
-  sucrose user add -db FILE NAME      (reads the password from stdin)
+  sucrose user add -db FILE NAME      (reads the password from stdin; at least 10 characters)
   sucrose user delete -db FILE NAME
   sucrose subject add -db FILE NAME ROLE   (ROLE: uploader or follower; prints the access token)
   sucrose subject list -db FILE
@@ -119,13 +120,20 @@ func serve(args []string, stdout, stderr io.Writer) int {
 
 	// st.UserHash is a method value: the function UserHash bound to this store,
 	// so auth can look users up without knowing about SQLite.
-	user := auth.NewLogins(st.UserHash).User
+	logins := auth.NewLogins(st.UserHash)
+	user, known := logins.User, logins.Known
 	if *devUser != "" {
 		fmt.Fprintf(stderr, "sucrose: WARNING: -dev-user %s: every request is logged in, for development only\n", *devUser)
 		user = func(*http.Request) string { return *devUser }
+		known = func(*http.Request) bool { return true }
 	}
+	// One delay list for every kind of login. Its keys keep the web login
+	// (per address) apart from API credentials (per address and subject), so a
+	// phone with a stale token does not lock out the browser or the uploader.
+	throttle := guard.NewThrottle(nil)
+
 	// The push hub: followers' sockets at /socket.io/, fed by every API write.
-	hub := push.New(push.Config{Subject: st.SubjectByTokenHash})
+	hub := push.New(push.Config{Subject: st.SubjectByTokenHash, Guard: throttle})
 
 	// One handler for everything: /api/… goes to the Nightscout API, /socket.io/
 	// to the push hub, the rest to the web pages. The longest matching pattern wins.
@@ -137,13 +145,20 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		V1Secret:       st.V1Secret,
 		Docs:           st,
 		Push:           hub,
+		Guard:          throttle,
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
 	}))
-	mux.Handle("/", app.New(app.Config{User: user, Data: st}))
+	mux.Handle("/", app.New(app.Config{User: user, Known: known, Data: st, Guard: throttle}))
+	// Only Caddy can reach the Unix socket, so only there are its headers with
+	// the client's address and scheme believed.
+	trustForwarded := strings.HasPrefix(*addr, "unix:")
 	srv := &http.Server{
-		Handler:           mux,
+		Handler:           guard.Middleware(mux, trustForwarded),
 		ReadHeaderTimeout: 10 * time.Second,
+		MaxHeaderBytes:    16 << 10,        // 16 KB of request headers
+		IdleTimeout:       2 * time.Minute, // keep-alive connections left idle are closed
+		// No WriteTimeout: long-polls and websockets stay open on purpose.
 	}
 
 	// ctx is cancelled when SIGINT or SIGTERM arrives.
@@ -300,6 +315,10 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1
+	}
+	if bits := auth.SecretEntropy(password); bits < auth.WeakSecretBits {
+		fmt.Fprintf(stderr, "sucrose: warning: the password is weak (about %d bits; %d or more recommended). "+
+			"Use small and CAPITAL letters, digits and characters such as !#%%&/.\n", bits, auth.WeakSecretBits)
 	}
 	if created {
 		fmt.Fprintf(stdout, "user %s added\n", name)

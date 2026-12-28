@@ -15,13 +15,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// MinPasswordLength is the shortest password accepted, in characters.
-// (maintainer, 2026-12-24: start with 6, revisit later.)
-const MinPasswordLength = 6
+// MinPasswordLength is the shortest password accepted, in characters
+// (maintainer, 2026-12-28: 10, with a warning below 60 bits; see SecretEntropy).
+const MinPasswordLength = 10
 
 // ErrPasswordTooShort is returned by HashPassword for a password shorter than
 // MinPasswordLength characters.
-var ErrPasswordTooShort = errors.New("password must have at least 6 characters")
+var ErrPasswordTooShort = errors.New("password must have at least 10 characters")
 
 // HashPassword returns the bcrypt hash of password.
 func HashPassword(password string) (string, error) {
@@ -87,6 +87,20 @@ func (l *Logins) User(r *http.Request) string {
 	}
 	l.remember(key, now)
 	return name
+}
+
+// Known tells whether the request's credentials were verified recently (they
+// are in the cache), so checking them again is no guess. It does no bcrypt.
+func (l *Logins) Known(r *http.Request) bool {
+	name, password, ok := r.BasicAuth()
+	if !ok || name == "" {
+		return false
+	}
+	hash, err := l.lookup(name)
+	if err != nil {
+		return false
+	}
+	return l.isVerified(sha256.Sum256([]byte(name+"\x00"+password+"\x00"+hash)), l.Now())
 }
 
 func (l *Logins) isVerified(key [32]byte, now time.Time) bool {

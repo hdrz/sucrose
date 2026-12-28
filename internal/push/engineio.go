@@ -14,6 +14,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"sucrose/internal/guard"
 )
 
 const recordSeparator = "\x1e"
@@ -63,7 +65,7 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "polling":
 		switch {
 		case s == nil && r.Method == http.MethodGet:
-			h.handshake(w)
+			h.handshake(w, r)
 		case s == nil:
 			engineError(w, http.StatusBadRequest, 2, "Bad handshake method")
 		case r.Method == http.MethodGet:
@@ -81,9 +83,9 @@ func (h *Hub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 }
 
 // handshake starts a polling session.
-func (h *Hub) handshake(w http.ResponseWriter) {
+func (h *Hub) handshake(w http.ResponseWriter, r *http.Request) {
 	h.mu.Lock()
-	s := h.newSessionLocked(overPolling)
+	s := h.newSessionLocked(overPolling, guard.Client(r))
 	h.mu.Unlock()
 	if s == nil {
 		engineError(w, http.StatusServiceUnavailable, 3, "Too many connections")
@@ -215,7 +217,7 @@ func (h *Hub) serveWebsocket(w http.ResponseWriter, r *http.Request, s *session)
 	defer h.websockets.Done()
 	if s == nil {
 		h.mu.Lock()
-		s = h.newSessionLocked(overWebsocket)
+		s = h.newSessionLocked(overWebsocket, guard.Client(r))
 		h.mu.Unlock()
 		if s == nil {
 			engineError(w, http.StatusServiceUnavailable, 3, "Too many connections")

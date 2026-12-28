@@ -13,7 +13,7 @@ import (
 
 func TestThePageShowsTheUpload(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
 	phone := addSubject(t, db, "phone", "uploader")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	base := "http://" + s.addr
@@ -27,7 +27,7 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	from := strconv.FormatInt(time.Now().Add(-3*time.Hour).Unix(), 10)
 	to := strconv.FormatInt(time.Now().Unix()+60, 10)
 	req, _ := http.NewRequest("GET", base+"/data?from="+from+"&to="+to, nil)
-	req.SetBasicAuth("alice", "secret1")
+	req.SetBasicAuth("alice", "secret-one-1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +42,7 @@ func TestThePageShowsTheUpload(t *testing.T) {
 
 	// The statistics are computed by the server, in the browser's time zone.
 	req, _ = http.NewRequest("GET", base+"/stats?days=7&tz=Europe/Berlin", nil)
-	req.SetBasicAuth("alice", "secret1")
+	req.SetBasicAuth("alice", "secret-one-1")
 	resp, err = http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	form := url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}}
 	req, _ = http.NewRequest("POST", base+"/settings", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	req.SetBasicAuth("alice", "secret1")
+	req.SetBasicAuth("alice", "secret-one-1")
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	resp, err = client.Do(req)
 	if err != nil {
@@ -73,7 +73,7 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	}
 	// The page carries the new limits.
 	req, _ = http.NewRequest("GET", base+"/", nil)
-	req.SetBasicAuth("alice", "secret1")
+	req.SetBasicAuth("alice", "secret-one-1")
 	resp, _ = http.DefaultClient.Do(req)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()

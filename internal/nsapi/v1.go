@@ -85,15 +85,20 @@ func (a *api) v1Read(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	perms, ok, err := a.v1Permissions(r)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
+	c, ok := a.guarded(w, r, "", false, func() (caller, error) {
+		perms, ok, err := a.v1Permissions(r)
+		if err != nil {
+			return caller{}, err
+		}
+		if !ok { // a header that matches nothing is a guess; no header is not
+			return caller{}, errAuth{"bad api-secret", r.Header.Get("api-secret") != ""}
+		}
+		return caller{permissions: perms}, nil
+	}, func(errAuth) { v1Unauthorized(w) })
 	if !ok {
-		v1Unauthorized(w)
 		return
 	}
+	perms := c.permissions
 	if perm := "api:" + name + ":read"; !auth.Permitted(perms, perm) {
 		writeJSON(w, http.StatusForbidden, map[string]any{
 			"status": http.StatusForbidden, "message": "Forbidden", "description": "Missing permission " + perm})
