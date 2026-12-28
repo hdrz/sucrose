@@ -226,7 +226,9 @@ func TestHistory(t *testing.T) {
 func TestLastModified(t *testing.T) {
 	h, _ := newAPI(t)
 	jwt := jwtFor(t, h, uploaderToken)
-	future := now.Add(24 * time.Hour).UnixMilli() // an entry dated in the future raises it
+	// An entry dated in the future raises it. From the real clock: srvModified
+	// is stamped with real time, not the test's fixed now.
+	future := time.Now().Add(24 * time.Hour).UnixMilli()
 	upload(t, h, jwt, "entries", `{"identifier":"a","date":`+strconv.FormatInt(future, 10)+`,"utcOffset":0,"app":"AAPS"}`)
 	upload(t, h, jwt, "treatments", meal)
 
