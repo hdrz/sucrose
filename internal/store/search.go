@@ -122,11 +122,12 @@ func condition(f Filter) (string, []any, error) {
 		return "", nil, fmt.Errorf("unsupported filter operator %q", f.Op)
 	}
 
-	// A missing field makes the condition NULL; ifnull turns that into false,
-	// so that NOT gives true for ne and nin.
-	sql = "ifnull(" + sql + ", 0)"
+	// A missing field makes the condition NULL, which WHERE treats as false.
+	// For ne and nin, ifnull turns it into a real false first, so that NOT
+	// gives true. (Only there: around a plain column condition ifnull would
+	// stop SQLite from using the column's index.)
 	if f.Op == "ne" || f.Op == "nin" {
-		sql = "NOT " + sql
+		sql = "NOT ifnull(" + sql + ", 0)"
 	}
 	return sql, args, nil
 }
@@ -174,7 +175,16 @@ func (s *Store) SearchDocs(collection string, q Search) ([][]byte, error) {
 		regexes = append(regexes, re)
 	}
 
-	query += " FROM docs WHERE collection = ? AND is_valid = 1"
+	// Without table statistics SQLite may pick the wrong index when sorting by
+	// date and then sort the whole collection; name the index for that case.
+	query += " FROM docs"
+	switch q.Sort {
+	case "date":
+		query += " INDEXED BY docs_date"
+	case "srvModified":
+		query += " INDEXED BY docs_modified"
+	}
+	query += " WHERE collection = ? AND is_valid = 1"
 	args = append(args, collection)
 	for _, f := range q.Filters {
 		if f.Op == "re" {

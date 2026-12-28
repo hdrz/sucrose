@@ -178,6 +178,7 @@ CREATE TABLE docs (
 );
 CREATE INDEX docs_date     ON docs (collection, date);
 CREATE INDEX docs_modified ON docs (collection, srv_modified);
+CREATE INDEX docs_created  ON docs (collection, created_at);
 -- for graphs, computed from the JSON, not stored twice:
 -- sgv, insulin, carbs  REAL GENERATED ALWAYS AS (json_extract(doc, '$.<field>')) VIRTUAL
 ```
