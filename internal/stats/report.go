@@ -20,8 +20,7 @@ type Period struct {
 
 // Group is the summary of one time-of-day block or weekday (nil when empty).
 type Group struct {
-	From     int `json:"from,omitempty"`    // first hour of a 4-hour block
-	Weekday  int `json:"weekday,omitempty"` // 0 = Sunday … 6 = Saturday
+	Key      int `json:"key"` // first hour of a 4-hour block, or weekday (0 = Sunday … 6 = Saturday)
 	*Summary `json:"summary"`
 }
 
@@ -97,10 +96,10 @@ func BuildReport(g []store.Reading, treatments []store.Treatment, r store.Ranges
 		weekdays[t.Weekday()] = append(weekdays[t.Weekday()], rd)
 	}
 	for i, h := range hours {
-		rep.ByHour = append(rep.ByHour, Group{From: i * 4, Summary: Summarize(h, r)})
+		rep.ByHour = append(rep.ByHour, Group{Key: i * 4, Summary: Summarize(h, r)})
 	}
 	for _, wd := range []time.Weekday{1, 2, 3, 4, 5, 6, 0} {
-		rep.ByWeekday = append(rep.ByWeekday, Group{Weekday: int(wd), Summary: Summarize(weekdays[wd], r)})
+		rep.ByWeekday = append(rep.ByWeekday, Group{Key: int(wd), Summary: Summarize(weekdays[wd], r)})
 	}
 
 	// Each day. AddDate keeps local midnight across daylight-saving changes

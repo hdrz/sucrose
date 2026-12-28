@@ -77,11 +77,11 @@ func TestReport(t *testing.T) {
 		t.Errorf("daily from %v", r.Daily[0].From)
 	}
 
-	if len(r.ByHour) != 6 || r.ByHour[0].From != 0 || r.ByHour[5].From != 20 || r.ByHour[2].Summary.N != 6*48 {
+	if len(r.ByHour) != 6 || r.ByHour[0].Key != 0 || r.ByHour[5].Key != 20 || r.ByHour[2].Summary.N != 6*48 {
 		t.Errorf("by hour %+v", r.ByHour)
 	}
 	// weekdays Monday first; Dec 25 2026 is a Friday (all low)
-	if len(r.ByWeekday) != 7 || r.ByWeekday[0].Weekday != 1 || r.ByWeekday[6].Weekday != 0 || r.ByWeekday[4].Summary.Share.Low != 100 {
+	if len(r.ByWeekday) != 7 || r.ByWeekday[0].Key != 1 || r.ByWeekday[6].Key != 0 || r.ByWeekday[4].Summary.Share.Low != 100 {
 		t.Errorf("by weekday %+v", r.ByWeekday)
 	}
 	// Dec 24 (Thursday) has no readings
@@ -97,7 +97,7 @@ func TestReport(t *testing.T) {
 	}
 
 	b, _ := json.Marshal(r)
-	for _, want := range []string{`"share":{"very-low":0,"low":`, `"daysWithData":6`, `"gmiOk":false`, `"profileWas":[`} {
+	for _, want := range []string{`"share":{"very-low":0,"low":`, `"daysWithData":6`, `"gmiOk":false`, `"profileWas":[`, `"byWeekday":[{"key":1,`, `{"key":0,"summary":`} {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("JSON lacks %s", want)
 		}
