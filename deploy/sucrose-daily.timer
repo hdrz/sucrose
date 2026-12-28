@@ -1,0 +1,13 @@
+# Runs sucrose-daily.service every night at 03:30 local time. Persistent: a run
+# missed while the server was off happens at the next start.
+# Next run: systemctl list-timers sucrose-daily
+
+[Unit]
+Description=sucrose daily job (prune, backup)
+
+[Timer]
+OnCalendar=*-*-* 03:30:00 Europe/Berlin
+Persistent=true
+
+[Install]
+WantedBy=timers.target

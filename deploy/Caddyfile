@@ -1,13 +1,28 @@
-# Caddy configuration for sucrose (untested until tried on the real server).
+# Caddy configuration for sucrose on sucrose.example.org (docs/deploy.md).
 #
-# Caddy gets and renews the HTTPS certificate automatically (Let's Encrypt), as long
-# as the host name below points at this server and ports 80 and 443 are reachable.
-# It forwards every request, websockets included, to sucrose over its Unix socket.
-# The caddy user must be in the sucrose group:  usermod -aG sucrose caddy
+# Caddy gets and renews the HTTPS certificate itself (Let's Encrypt), once the
+# host name points at this server and ports 80 and 443 are open.
+#
+# reverse_proxy passes every request, websockets and long-polls included, to
+# sucrose's Unix socket, and sets X-Forwarded-For (the visitor's address, for
+# sucrose's failed-login delay) and X-Forwarded-Proto (https, for HSTS) itself.
+# The caddy user must be in the sucrose group to reach the socket:
+#     usermod -aG sucrose caddy && systemctl restart caddy
 #
 # sucrose must be at the root of its own host name: xDrip+ uses absolute paths
 # (/api/v1/...) and ignores any base path in the URL.
 
 sucrose.example.org {
+	# Compress answers (sucrose's /data and /stats come compressed already; Caddy leaves those alone).
+	encode zstd gzip
+
+	# The largest request sucrose takes is 1 MB; refuse bigger ones at the door.
+	request_body {
+		max_size 2MB
+	}
+
+	# Access log to the journal (journalctl -u caddy).
+	log
+
 	reverse_proxy unix//run/sucrose/sucrose.sock
 }
