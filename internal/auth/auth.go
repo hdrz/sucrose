@@ -89,6 +89,20 @@ func (l *Logins) User(r *http.Request) string {
 	return name
 }
 
+// Known tells whether the request's credentials were verified recently (they
+// are in the cache), so checking them again is no guess. It does no bcrypt.
+func (l *Logins) Known(r *http.Request) bool {
+	name, password, ok := r.BasicAuth()
+	if !ok || name == "" {
+		return false
+	}
+	hash, err := l.lookup(name)
+	if err != nil {
+		return false
+	}
+	return l.isVerified(sha256.Sum256([]byte(name+"\x00"+password+"\x00"+hash)), l.Now())
+}
+
 func (l *Logins) isVerified(key [32]byte, now time.Time) bool {
 	l.mu.Lock()
 	defer l.mu.Unlock() // unlock when this function returns

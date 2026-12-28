@@ -2,6 +2,7 @@ package auth_test
 
 import (
 	"errors"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 	"time"
@@ -101,5 +102,22 @@ func TestLoginsStillWorkAfterCacheExpiry(t *testing.T) {
 	now = now.Add(11 * time.Minute)
 	if got := login(l, "alice", "secret-one-1"); got != "alice" {
 		t.Errorf("after expiry = %q, want alice (checked with bcrypt again)", got)
+	}
+}
+
+func TestKnownMeansVerifiedRecently(t *testing.T) {
+	u := users{"alice": mustHash(t, "secret-one-1")}
+	l := auth.NewLogins(u.lookup)
+	req := func(pw string) *http.Request {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.SetBasicAuth("alice", pw)
+		return r
+	}
+	if l.Known(req("secret-one-1")) {
+		t.Error("known before any login")
+	}
+	l.User(req("secret-one-1"))
+	if !l.Known(req("secret-one-1")) || l.Known(req("wrong-password")) {
+		t.Error("after the login: the right password must be known, a wrong one not")
 	}
 }
