@@ -128,6 +128,8 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", nsapi.New(nsapi.Config{
 		Subject:        st.SubjectByTokenHash,
+		SubjectBySHA1:  st.SubjectByTokenSHA1,
+		V1Secret:       st.V1Secret,
 		Docs:           st,
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
