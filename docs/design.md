@@ -239,12 +239,24 @@ failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
 - **Client address**: on the Unix socket (only Caddy can reach it) the last entry of
   `X-Forwarded-For`; on TCP (development) the connection's address. IPv6 grouped by
   /64. The same rule decides whether `X-Forwarded-Proto` is believed.
-- **Failed authentication delay**, per address, for the web login, the API (token,
-  JWT, `api-secret`) and the socket subscribe: after each failure the address must wait
-  1, 2, 4 … s, at most 5 min; meanwhile it is answered at once with **429** and
-  `Retry-After` (the server never sleeps). A success clears it; an address quiet for
-  30 min is forgotten. No per-name lock (nobody can lock the owner out). Only a
-  credential that was sent and is wrong counts (AAPS's empty "Bearer" does not).
+- **Failed authentication delay** (review round 1, 2026-12-28). One delay list, with
+  keys that keep apart the web login (per address) and API/socket credentials (per
+  address and the subject a token names; `api-secret` has no name). A guess with a
+  token can only ever match the subject whose name it starts with, so a phone at home
+  with a stale token delays only guesses at its own subject, never the uploader or
+  the browser. After each wrong credential the key waits 1, 2, 4 … s, at most 5 min;
+  meanwhile the API answers **429** with `Retry-After` and the web login answers
+  **401 with the login dialog** and the same text (the server never sleeps). Only one
+  attempt per key is checked at a time, so guesses sent in parallel do not slip
+  through. A success does **not** reset the count (one valid credential could
+  otherwise reset it between guesses); a key is forgotten 30 minutes after its last
+  failure. A full table (10000 keys) drops the least punished entry.
+- **Never delayed and never counted**: a JWT with our own signature (valid or
+  expired, also when renewing with it, or when its subject was deleted), because
+  nobody can guess one, and AAPS sends one with every upload; a web login still in
+  the login cache (verified within 10 minutes); a missing credential; AAPS's plain
+  "Bearer". On the Unix socket a request without `X-Forwarded-For` gets the key
+  "local", logged once (Caddy must set the header).
 - Each failure is logged (time, address, user name or what was tried; never a
   secret) to standard error, i.e. the systemd journal.
 - Web passwords: at least **10** characters, a warning below 60 bits (as the v1
@@ -261,9 +273,8 @@ failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
   checked against GitHub's advisory database instead: no known vulnerabilities
   (x/crypto v0.62.0 is past every fix, the newest in v0.52.0); Go 1.27.5 is the newest
   patch release.
-- An expired JWT never counts as a failure (AAPS renews it after 8 h); a replaced
-  token used once more does, so a phone set up again right after `subject token` may
-  have to wait a moment.
+- A replaced token used once more counts against that subject only, so a phone set up
+  again right after `subject token` may have to wait a moment.
 
 ## Data model
 
