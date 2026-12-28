@@ -35,8 +35,9 @@ login instead, add a user and leave out `-dev-user`:
 `/` shows the daily view: the current glucose with its trend, a graph of the last
 hours (3 h to 7 days) with carbs and boluses, and the loop's status (IOB, COB, pump,
 phone). The unit (mg/dL or mmol/L) and the time range are remembered per browser.
-`/settings` sets the glucose ranges (very low, low, high, very high); they are the
-same for every browser. Every page needs the login.
+`/admin` sets the glucose ranges (very low, low, high, very high, and the target line
+on the graphs; the same for every browser), shows the AAPS profile in use (read only;
+change it in AAPS) and the log of every change. Every page needs the login.
 
 ## Users
 
