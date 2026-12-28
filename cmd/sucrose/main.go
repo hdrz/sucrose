@@ -140,7 +140,7 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
 	}))
-	mux.Handle("/", app.New(app.Config{User: user}))
+	mux.Handle("/", app.New(app.Config{User: user, Data: st}))
 	srv := &http.Server{
 		Handler:           mux,
 		ReadHeaderTimeout: 10 * time.Second,

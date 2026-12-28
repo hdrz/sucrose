@@ -1,0 +1,66 @@
+package main_test
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestThePageShowsTheUpload(t *testing.T) {
+	db := tempDB(t)
+	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	phone := addSubject(t, db, "phone", "uploader")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	base := "http://" + s.addr
+	jwt, _ := requestJWT(t, base, phone)
+	date := strconv.FormatInt(time.Now().Add(-5*time.Minute).UnixMilli(), 10)
+	apiSend(t, "POST", base+"/api/v3/entries", jwt,
+		`{"date":`+date+`,"utcOffset":0,"app":"AAPS","device":"G6","type":"sgv","sgv":123,"direction":"Flat"}`)
+	apiSend(t, "POST", base+"/api/v3/treatments", jwt,
+		`{"date":`+date+`,"utcOffset":0,"app":"AAPS","eventType":"Meal Bolus","carbs":45,"insulin":4.5}`)
+
+	req, _ := http.NewRequest("GET", base+"/data?hours=3", nil)
+	req.SetBasicAuth("alice", "secret1")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d struct {
+		Glucose struct{ V []float64 }
+		Carbs   struct{ G []float64 }
+		Current struct{ V float64 }
+	}
+	json.NewDecoder(resp.Body).Decode(&d)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(d.Glucose.V) != 1 || d.Glucose.V[0] != 123 || d.Current.V != 123 || len(d.Carbs.G) != 1 {
+		t.Errorf("/data: %d %+v", resp.StatusCode, d)
+	}
+
+	// The ranges setting is saved and audited by the user's name.
+	form := url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}}
+	req, _ = http.NewRequest("POST", base+"/settings", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.SetBasicAuth("alice", "secret1")
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err = client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 303 {
+		t.Fatalf("save settings: %d", resp.StatusCode)
+	}
+	req, _ = http.NewRequest("GET", base+"/data?hours=3", nil)
+	req.SetBasicAuth("alice", "secret1")
+	resp, _ = http.DefaultClient.Do(req)
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(b), `"ranges":{"veryLow":55,"low":72,"high":160,"veryHigh":240}`) {
+		t.Errorf("ranges after save: %s", b)
+	}
+}
