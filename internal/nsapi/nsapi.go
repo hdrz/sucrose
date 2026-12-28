@@ -31,6 +31,9 @@ type Config struct {
 	// error wrapping store.ErrNotFound when there is none.
 	Subject func(tokenHash string) (store.Subject, error)
 
+	// Docs stores and reads the documents.
+	Docs Docs
+
 	// JWTKey signs and checks JWTs.
 	JWTKey []byte
 
@@ -58,6 +61,9 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/v2/authorization/debug/check/{permission}", a.debugCheck)
 	mux.HandleFunc("GET /api/v3/version", a.version)
 	mux.HandleFunc("GET /api/v3/status", a.status)
+	// The fixed paths above win over these patterns: the most specific one matches.
+	mux.HandleFunc("POST /api/v3/{collection}", a.create)
+	mux.HandleFunc("GET /api/v3/{collection}/{identifier}", a.read)
 	return mux
 }
 

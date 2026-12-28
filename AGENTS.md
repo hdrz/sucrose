@@ -119,6 +119,7 @@ Front-end code is plain HTML and CSS plus a small amount of plain JavaScript.
 cmd/sucrose/         main: serve, user add, subject add, set-secret, backup
 internal/app/        web pages, templates (embedded)
 internal/nsapi/      /api/v3, /api/v2/authorization/request, /api/v1 subset
+internal/nsdoc/      Nightscout document rules: identifier, dates, validation (no HTTP, no SQL)
 internal/push/       push hub + Socket.IO v4 server (/storage)
 internal/auth/       users, subjects, permissions, JWT, api-secret
 internal/store/      SQLite access, migrations (embedded), transactions, audit

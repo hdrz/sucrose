@@ -191,3 +191,34 @@ func TestFollowerReadsAndUsesSettingsOnly(t *testing.T) {
 		}
 	}
 }
+
+func TestUploadThenFollowerReads(t *testing.T) {
+	db := tempDB(t)
+	phone := addSubject(t, db, "phone", "uploader")
+	parent := addSubject(t, db, "parent", "follower")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	base := "http://" + s.addr
+	phoneJWT, _ := requestJWT(t, base, phone)
+	parentJWT, _ := requestJWT(t, base, parent)
+
+	entry := `{"date":1766577600000,"utcOffset":60,"app":"AAPS","device":"AndroidAPS-DexcomG6","type":"sgv","sgv":123,"direction":"Flat"}`
+	req, _ := http.NewRequest("POST", base+"/api/v3/entries", strings.NewReader(entry))
+	req.Header.Set("Authorization", "Bearer "+phoneJWT)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var created map[string]any
+	json.NewDecoder(resp.Body).Decode(&created)
+	resp.Body.Close()
+	if resp.StatusCode != 201 || created["identifier"] != "1252dfee-973a-5eda-8b1a-bcbb2f983af7" {
+		t.Fatalf("create: %d %v", resp.StatusCode, created)
+	}
+
+	code, body := apiGet(t, base+"/api/v3/entries/1252dfee-973a-5eda-8b1a-bcbb2f983af7", parentJWT)
+	result, _ := body["result"].(map[string]any)
+	if code != 200 || result["sgv"] != float64(123) || result["subject"] != "phone" {
+		t.Errorf("follower read: %d %v", code, body)
+	}
+}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -41,8 +42,14 @@ func newAPI(t *testing.T) (http.Handler, subjects) {
 		auth.TokenHash(uploaderToken): {Name: "phone", Role: "uploader"},
 		auth.TokenHash(followerToken): {Name: "xdrip", Role: "follower"},
 	}
+	st, err := store.Open(filepath.Join(t.TempDir(), "sucrose.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
 	h := nsapi.New(nsapi.Config{
 		Subject:        subs.byHash,
+		Docs:           st,
 		JWTKey:         key,
 		Now:            func() time.Time { return now },
 		StorageVersion: "3.51.0",
