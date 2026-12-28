@@ -8,7 +8,6 @@ package push
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"strings"
 
@@ -129,21 +128,22 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 	if m.AccessToken == "" {
 		return map[string]any{"success": false, "message": msgBadToken}
 	}
-	// A wrong token counts against the address, as on the API.
-	if wait := h.cfg.Guard.Wait(s.client); wait > 0 {
-		return map[string]any{"success": false, "message": fmt.Sprintf("Too many failed logins, try again in %d s", guard.RetryAfter(wait))}
+	// A wrong token counts against the address and the token's subject, as on the API.
+	key := guard.APIKey(s.client, m.AccessToken)
+	if ok, wait := h.cfg.Guard.Begin(key); !ok {
+		return map[string]any{"success": false, "message": guard.TooManyText(wait)}
 	}
 	hash := auth.TokenHash(m.AccessToken)
 	sub, err := h.cfg.Subject(hash)
 	if errors.Is(err, store.ErrNotFound) {
-		wait := h.cfg.Guard.Fail(s.client)
+		wait := h.cfg.Guard.Fail(key)
 		log.Printf("auth: failed socket subscribe from %s: bad access token (next try in %s)", s.client, wait)
 		return map[string]any{"success": false, "message": msgBadToken}
 	}
+	h.cfg.Guard.Done(key)
 	if err != nil {
 		return map[string]any{"success": false, "message": msgBadToken}
 	}
-	h.cfg.Guard.Succeed(s.client)
 	perms, _ := auth.RolePermissions(sub.Role)
 
 	wanted := collections // not a list: all of them

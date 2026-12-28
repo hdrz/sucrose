@@ -626,7 +626,7 @@ func TestWaitReturnsOnceWebsocketsHaveEnded(t *testing.T) {
 	}
 }
 
-func TestAWrongTokenDelaysTheAddress(t *testing.T) {
+func TestAWrongTokenDelaysTheAddressAndSubject(t *testing.T) {
 	subs := &subjects{m: map[string]store.Subject{auth.TokenHash(phoneToken): {Name: "phone", Role: "uploader"}}}
 	th := guard.NewThrottle(nil)
 	hub := push.New(push.Config{Subject: subs.byHash, Guard: th})
@@ -635,7 +635,7 @@ func TestAWrongTokenDelaysTheAddress(t *testing.T) {
 	f := fixture{hub, srv, subs}
 
 	cl, _ := f.handshake(t)
-	if got := cl.subscribed("wrong-0000000000000000", `["entries"]`); !strings.Contains(got, `"Missing or bad accessToken"`) {
+	if got := cl.subscribed("phone-ffffffffffffffff", `["entries"]`); !strings.Contains(got, `"Missing or bad accessToken"`) {
 		t.Errorf("wrong token: %s", got)
 	}
 	cl2, _ := f.handshake(t)
