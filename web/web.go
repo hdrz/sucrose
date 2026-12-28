@@ -12,3 +12,8 @@ import "embed"
 //
 //go:embed templates/*.html
 var Templates embed.FS
+
+// Static holds web/static/*: the page script, styles and the uPlot library.
+//
+//go:embed static/*
+var Static embed.FS

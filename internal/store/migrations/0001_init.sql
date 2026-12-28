@@ -40,6 +40,12 @@ CREATE TABLE subjects (
   roles      TEXT NOT NULL                   -- role name: uploader or follower
 );
 
+-- Settings, one JSON value each (e.g. "ranges": the glucose range limits).
+CREATE TABLE config (
+  name  TEXT PRIMARY KEY,
+  value TEXT NOT NULL                        -- JSON
+);
+
 -- Server secrets: JWT signing key, v1 API secret hash.
 CREATE TABLE keys (
   name  TEXT PRIMARY KEY,

@@ -261,7 +261,8 @@ CREATE INDEX docs_created  ON docs (collection, created_at);
 
 Other tables (ordinary columns): `users (name, password_hash)`,
 `subjects (name, token_hash, token_sha1, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
-`audit_log (at, who, action, collection, identifier, before_json, after_json)`.
+`audit_log (at, who, action, collection, identifier, before_json, after_json)`,
+`config (name, value)` (settings such as the ranges, JSON).
 
 - Rare filters use `json_extract(doc, ?)`; the field name is validated
   (`[A-Za-z0-9_.]`) and passed as a parameter.
@@ -298,12 +299,145 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
 | WS | `/socket.io/` (namespace `/storage`) | push |
 | GET | `/` | web page (graphs) |
 
-## Web page
+## Web page (maintainer, 2026-12-28)
 
-- Read-only to start with: glucose graph with treatments, time in range, daily patterns.
-- Plot library embedded in the binary; TODO (maintainer): uPlot suggested.
-- Glucose is stored in mg/dL (as Nightscout does); TODO (maintainer): display unit.
-- Later: live updates via Server-Sent Events from the push hub.
+- The page design is from Claude Design (`sucrose-web`, 2026-12-28), adopted with as
+  few changes as possible: `web/templates/home.html` (its index.html),
+  `web/static/sucrose.js`, `sucrose.css`, `icon.svg`. sucrose's changes: its data
+  calls point at `/data` and `/status` (`/api/` is the Nightscout API); the range
+  limits come from the server setting (on `<body>` as `data-very-low` …); mmol/L
+  factor 18.0182; a hook that hands its pure functions to the Node tests; a footer
+  link to /settings. The settings page uses the same stylesheet.
+- Views: **Now** (current glucose, trend, status; a pannable graph with carbs, bolus,
+  SMB; 3 h – 7 d with date stepping; window figures; a list of carbs and insulin),
+  **Days** (each day small on one scale), **Statistics** (7/14/30/90 days: figures,
+  time in ranges with consensus goals, a typical day as percentile bands, all days
+  or compared with the period before, by time of day, by weekday, each day's
+  ranges, insulin and carbs). This covers most of the PR 11 statistics report.
+- The statistics are computed in the browser (sucrose.js) from the readings, tested
+  with Node (`web/js_test.mjs`): mean, population SD, CV = SD/mean, GMI = 3.31 +
+  0.02392 × mean, shares per range (180 in range, 250 high), percentiles.
+- Plot library: **uPlot 1.6.32** (MIT), embedded; chosen over Chart.js, Plotly,
+  Chartist, Frappe Charts, ApexCharts (not open source any more) and Perspective.
+- `GET /data?from=&to=` (Unix s, from inclusive, to exclusive, ≤ 400 days):
+  `{glucose, carbs, bolus, smb}` as `[time, value]` lists (SMBs not in bolus), gzipped
+  when accepted. 180 days on demo.db: 160 ms, 221 KB gzipped (a stored instead of a
+  generated sgv column would speed it up if ever needed). `GET /status`: iob, cob,
+  loop, reservoir, pumpBattery, phoneBattery, trend; missing ones left out.
+- Unit: mg/dL by default, mmol/L per browser (one decimal). Everything is stored in
+  mg/dL.
+- **Ranges** are a server setting (table `config`), the same for every browser:
+  very low < 54, low < 70, high > 180, very high > 250 mg/dL by default (2019
+  consensus). Changed on `/settings` (entered in the browser's unit, stored in mg/dL,
+  very low < low < high < very high, 30–400), POST behind the login with
+  `http.CrossOriginProtection`, audited (`config.ranges`).
+- Security: strict `Content-Security-Policy` (own scripts and styles only, no inline
+  JavaScript or style attributes); every page, `/data`, `/status` and `/static/` need
+  the login; the page writes text only, never HTML.
+
+## Data model
+
+Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
+fields that vary by event type and by app version, and they expect them back unchanged,
+so there is no column per JSON field. Fields that are searched, sorted or deduplicated on
+are copied into columns in the same statement.
+
+```sql
+CREATE TABLE docs (
+  id           INTEGER PRIMARY KEY,
+  collection   TEXT    NOT NULL,  -- entries, treatments, devicestatus, profile, food, settings
+  identifier   TEXT    NOT NULL,  -- v3 identifier
+  date         INTEGER,           -- event time, epoch ms
+  created_at   TEXT,              -- ISO 8601 copy of date
+  srv_created  INTEGER NOT NULL,  -- server insert time, epoch ms
+  srv_modified INTEGER NOT NULL,  -- server last-change time, epoch ms (HISTORY, push)
+  is_valid     INTEGER NOT NULL DEFAULT 1,  -- 0 = soft-deleted
+  type         TEXT,              -- entries: sgv / mbg / cal
+  event_type   TEXT,              -- treatments: Meal Bolus, Temp Basal, …
+  doc          TEXT    NOT NULL,  -- the complete JSON document (source of truth)
+  UNIQUE (collection, identifier)
+);
+CREATE INDEX docs_date     ON docs (collection, date);
+CREATE INDEX docs_modified ON docs (collection, srv_modified);
+CREATE INDEX docs_created  ON docs (collection, created_at);
+-- for graphs, computed from the JSON, not stored twice:
+-- sgv, insulin, carbs  REAL GENERATED ALWAYS AS (json_extract(doc, '$.<field>')) VIRTUAL
+```
+
+Other tables (ordinary columns): `users (name, password_hash)`,
+`subjects (name, token_hash, token_sha1, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
+`audit_log (at, who, action, collection, identifier, before_json, after_json)`,
+`config (name, value)` (settings such as the ranges, JSON).
+
+- Rare filters use `json_extract(doc, ?)`; the field name is validated
+  (`[A-Za-z0-9_.]`) and passed as a parameter.
+- Expected size: entries ~35 MB/year, treatments ~35 MB/year, devicestatus ~2–3 MB/day.
+- TODO (maintainer): retention – suggested: keep `devicestatus` 90 days, entries and
+  treatments forever.
+
+### SQLite connection settings
+
+- Every connection: `busy_timeout=5000`, `foreign_keys=ON`, transactions start with
+  `BEGIN IMMEDIATE`.
+- `journal_mode=WAL`, set once, retried briefly on SQLITE_BUSY.
+- Migrations `internal/store/migrations/NNNN_*.sql`, tracked with `PRAGMA user_version`;
+  a database newer than the binary is refused.
+
+## Audit
+
+Every update, patch and delete (all collections, from any client) and every admin
+action writes an `audit_log` row with before/after JSON in the same transaction.
+Creates are not audited (maintainer, 2026-12-24): about 600 creates a day come from
+AAPS, and the document's `srvCreated` / `subject` already say when and who.
+
+## Endpoints
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v2/authorization/request/{accessToken}` | issue JWT |
+| GET | `/api/v2/authorization/debug/check/{permission}` | does this JWT have the permission? |
+| GET | `/api/v3/version`, `/api/v3/status`, `/api/v3/lastModified` | server info, permissions, last changes |
+| GET / POST | `/api/v3/{collection}` | SEARCH / CREATE |
+| GET / PUT / PATCH / DELETE | `/api/v3/{collection}/{identifier}` | READ / UPDATE / PATCH / DELETE |
+| GET | `/api/v3/{collection}/history/{lastModified}` | changes since |
+| GET | `/api/v1/entries.json`, `/api/v1/treatments`, `/api/v1/devicestatus.json` | xDrip+ follower (read-only) |
+| WS | `/socket.io/` (namespace `/storage`) | push |
+| GET | `/` | web page (graphs) |
+
+## Web page (maintainer, 2026-12-28)
+
+- Plot library: **uPlot 1.6.32** (MIT, 51 KB), embedded under `web/static/` and served
+  by sucrose (no CDN). Chosen over Chart.js, Plotly, Chartist, Frappe Charts,
+  ApexCharts (not open source any more) and Perspective; see the comparison in the
+  PR 10 discussion: uPlot draws every time-axis chart the Tidepool/Clarity reports
+  need (lines, dots, steps, bars, percentile bands, overlays, small multiples, box
+  plots via a draw hook); bars, calendar and numbers are HTML/CSS; statistics are
+  computed in Go.
+- PR 10, the **daily view**: current glucose (large) with trend arrow, change since
+  the last reading and its age (stale after 10 min); a graph of glucose dots coloured
+  by range on the shaded target band, with carb and bolus markers carrying small text
+  labels (SMBs smaller); a readout line under the graph names the glucose and any
+  carbs, bolus or SMB under the cursor; a status panel (IOB, COB, last loop,
+  reservoir, pump and phone battery). Ranges 3/6/12/24 h (default 6), 48 h, 7 days,
+  remembered per browser. At least 24 h is always fetched and the chosen range is
+  shown inside it: the mouse or a finger drags the graph sideways, a double click
+  returns to now (review round 1, 2026-12-28). Basal comes later.
+- The page is static HTML plus `web/static/app.js`; it fetches `GET /data?hours=N`
+  (compact arrays) behind the web login. Refreshed every 60 s and when the tab becomes
+  visible. Phone-friendly, dark mode follows the system, browser time zone, English.
+- Unit: mg/dL by default, a per-browser switch to mmol/L (one decimal, ÷ 18.0182 as
+  Nightscout). Everything is stored and computed in mg/dL.
+- **Ranges** are a server setting (table `config`), the same for every browser:
+  very low < 54, low < 70, high > 180, very high > 250 mg/dL by default (2019
+  consensus). Changed on `/settings` (entered in the browser's unit, stored in
+  mg/dL, very low < low < high < very high), saved by POST behind the login with
+  `http.CrossOriginProtection`, audited (`config.ranges`).
+- Security: strict `Content-Security-Policy` (own scripts and styles only, no inline
+  JavaScript); every page, `/data` and `/static/` need the login; document text is
+  shown as text only.
+- PR 11, the **statistics report** (Tidepool/Clarity style): AGP percentile bands,
+  time-in-ranges bar, GMI/SD/CV/sensor usage, daily overlay, hourly patterns,
+  insulin/carb summary, comparing two periods. The live page (SSE) follows it.
 
 ## Operations
 
