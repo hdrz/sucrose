@@ -153,7 +153,11 @@ type LastTimes struct {
 func (s *Store) LastModified(collection string) (LastTimes, error) {
 	var srv, date sql.NullInt64 // NULL for an empty collection
 	var createdAt sql.NullString
-	err := s.db.QueryRow(`SELECT max(srv_modified), max(date), max(created_at) FROM docs
-		WHERE collection = ?`, collection).Scan(&srv, &date, &createdAt)
+	// Three subqueries, not one SELECT with three max(): SQLite answers a lone
+	// max() from the index at once, but reads every row for several.
+	err := s.db.QueryRow(`SELECT
+		(SELECT max(srv_modified) FROM docs WHERE collection = ?1),
+		(SELECT max(date)         FROM docs WHERE collection = ?1),
+		(SELECT max(created_at)   FROM docs WHERE collection = ?1)`, collection).Scan(&srv, &date, &createdAt)
 	return LastTimes{SrvModified: srv.Int64, Date: date.Int64, CreatedAt: createdAt.String}, err
 }
