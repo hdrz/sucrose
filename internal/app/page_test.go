@@ -90,7 +90,7 @@ func get(h http.Handler, path string, headers ...string) *httptest.ResponseRecor
 
 func TestEveryPathNeedsTheLogin(t *testing.T) {
 	h := app.New(app.Config{User: noUser, Data: &fakeData{}})
-	for _, path := range []string{"/", "/data", "/status", "/settings", "/static/sucrose.js", "/static/uPlot.iife.min.js", "/nope"} {
+	for _, path := range []string{"/", "/data", "/status", "/stats", "/settings", "/static/sucrose.js", "/static/uPlot.iife.min.js", "/nope"} {
 		if w := get(h, path); w.Code != 401 {
 			t.Errorf("%s without login: %d", path, w.Code)
 		}
@@ -303,5 +303,30 @@ func TestStaticFiles(t *testing.T) {
 	// never served from outside the embedded files.
 	if w := get(h, "/static/../web.go"); w.Code == 200 {
 		t.Errorf("/static/../web.go served: %s", w.Body)
+	}
+}
+
+func TestStats(t *testing.T) {
+	h, data := newPage(t)
+	w := get(h, "/stats?days=7&tz=Europe/Berlin")
+	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	// 2 × 7 whole days before today (local midnight in Berlin) are read
+	berlin, _ := time.LoadLocation("Europe/Berlin")
+	today := time.Date(2026, 12, 28, 0, 0, 0, 0, berlin)
+	if data.askedFrom != today.AddDate(0, 0, -14).UnixMilli() {
+		t.Errorf("asked from %d, want 14 days before Berlin's midnight", data.askedFrom)
+	}
+	body := w.Body.String()
+	for _, want := range []string{`"days":7`, `"first":"2026-12-21"`, `"last":"2026-12-27"`, `"daily":[{"date":"2026-12-21"`, `"events":`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/stats lacks %s: %s", want, body)
+		}
+	}
+	for _, q := range []string{"days=8&tz=UTC", "days=7", "days=7&tz=Mars/Olympus", "days=abc&tz=UTC"} {
+		if w := get(h, "/stats?"+q); w.Code != 400 {
+			t.Errorf("%s: %d", q, w.Code)
+		}
 	}
 }

@@ -69,6 +69,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /{$}", p.home)
 	mux.HandleFunc("GET /data", p.data)
 	mux.HandleFunc("GET /status", p.statusAnswer)
+	mux.HandleFunc("GET /stats", p.statsAnswer)
 	mux.HandleFunc("GET /settings", p.settings)
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).

@@ -165,3 +165,5 @@ form.settings .actions { grid-column: 1 / -1; display: flex; gap: 16px; align-it
 .error { color: var(--low); margin-top: 12px }
 a.btn { color: var(--fg); text-decoration: none }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 16px }
+.figs .weak dd:not(.sub) { color: var(--mute) }
+@media (max-width: 520px) { .events th:nth-child(3), .events td:nth-child(3) { display: none } }
