@@ -87,11 +87,30 @@ func TestFollowerSocketGetsTheUpload(t *testing.T) {
 		t.Errorf("event: %s", event)
 	}
 
-	// A long-poll is waiting: SIGTERM still ends the server at once.
-	go http.Get(sock.url)
-	time.Sleep(100 * time.Millisecond)
+	// A long-poll is waiting: SIGTERM still ends the server at once, and the
+	// waiting poll gets its answer (a close) instead of being cut off.
+	answer := make(chan string, 1)
+	go func() {
+		resp, err := http.Get(sock.url)
+		if err != nil {
+			answer <- "error: " + err.Error()
+			return
+		}
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		answer <- string(b)
+	}()
+	time.Sleep(200 * time.Millisecond) // let the GET reach the server and wait
 	start := time.Now()
 	if code := s.stop(t); code != 0 || time.Since(start) > 2*time.Second {
 		t.Errorf("stop with a waiting poll: exit %d after %v", code, time.Since(start))
+	}
+	select {
+	case got := <-answer:
+		if got != "1" {
+			t.Errorf("the waiting poll got %q, want a close (1)", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the waiting poll got no answer")
 	}
 }

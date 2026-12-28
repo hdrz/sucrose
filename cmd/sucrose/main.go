@@ -177,6 +177,9 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1
 	}
+	// Shutdown does not wait for websockets (they are taken over from the
+	// HTTP server); wait for their handlers before the database is closed.
+	hub.Wait()
 	return 0
 }
 
