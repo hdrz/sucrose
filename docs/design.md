@@ -57,19 +57,32 @@ browser ──web login─────────────┘               
 | `sucrose set-secret -db FILE` | set the v1 API secret (for xDrip+); read from stdin |
 | `sucrose backup -db FILE [-keep N] DIR` | `VACUUM INTO` a dated copy |
 
-## Push (websockets)
+## Push (Socket.IO, maintainer 2026-12-28)
 
-- Socket.IO v4 server, written in sucrose on top of a WebSocket library (dependency
-  pending approval), namespace **`/storage`**; `/alarm` later.
-- Websocket transport only (no long-polling). To check against AAPS's socket client
-  before the push PR.
-- `subscribe` (with ack) carries `accessToken` and `collections`; each collection needs
-  `api:<col>:read`, `settings` needs `api:settings:admin`.
-- After a write commits, the push hub sends `create` / `update` (`{colName, doc}`) or
-  `delete` (`{colName, identifier}`) to the sockets subscribed to that collection.
-- While the socket is up, AAPS stops polling and gets changes in about 1 s; client
-  control (signed envelopes in `settings`, round trip within about 8 s) works only
-  this way.
+- A Socket.IO v4 server (Engine.IO 4 only; the older v3 protocol is refused), written
+  in sucrose (`internal/push`) at `/socket.io/`, namespace **`/storage`**. AAPS
+  (Java socket.io-client 2.1.2) connects by HTTP long-polling first, then upgrades to
+  a websocket (`github.com/coder/websocket`); both transports are supported.
+- `subscribe` (with ack) carries `accessToken` (the access token, not a JWT) and
+  `collections`; unknown names are ignored; each collection needs `api:<col>:read`,
+  `settings` needs `api:settings:admin`. Answers as Nightscout:
+  `{success:true, collections}` or `{success:false, message}`.
+- After a write commits, sockets subscribed to that collection get `create`
+  (`{colName, doc}`) for a new document, `update` (`{colName, doc}`) for a replace
+  (POST dedup, PUT) or PATCH (the merged document), `delete` (`{colName,
+  identifier}`) for a normal or permanent delete.
+- Before each push the subject is re-checked; a deleted subject or replaced token
+  closes the socket.
+- Limits: ping every 25 s, pong timeout 20 s, at most 20 sockets, messages ≤ 1 MB, a
+  socket not subscribed within 30 s is closed. Dead polling sessions are swept on the
+  next request (no timer goroutine); a websocket has one reader and one writer
+  goroutine.
+- `/alarm` (server-side alarms) later; until then a namespace error.
+- Client control: PIN pairing (the follower's token from `sucrose subject add …
+  follower`). AAPS's QR set-up (needs `/api/v2/authorization/roles|subjects`) later;
+  those calls answer `404`.
+- While the socket is up, AAPS stops polling and gets changes at once; client control
+  (signed envelopes in `settings`, round trip within about 8 s) works only this way.
 
 ## Identity and permissions
 

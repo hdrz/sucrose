@@ -82,9 +82,9 @@ Allowed without asking:
 - Go standard library
 - `modernc.org/sqlite` – database driver
 - `golang.org/x/crypto/bcrypt` – password hashing
+- `github.com/coder/websocket` – push channel (approved 2026-12-28, PR 9)
 
 Pending the maintainer's approval (ask in the PR that needs it):
-- a WebSocket library (`github.com/coder/websocket` suggested) – push channel
 - a plot library for the web page (uPlot suggested), embedded
 
 **Any other dependency (Go module or JS library) requires the maintainer's approval
