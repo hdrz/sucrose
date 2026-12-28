@@ -28,6 +28,9 @@ type Data interface {
 	LatestDeviceStatus() ([]byte, error)
 	Ranges() (store.Ranges, error)
 	SetRanges(r store.Ranges, who string) error
+	LatestProfile() ([]byte, error)
+	ProfileSwitches() ([][]byte, error)
+	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
 }
 
 // Config is what the web pages need from the outside world.
@@ -81,10 +84,16 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /data", p.data)
 	mux.HandleFunc("GET /status", p.statusAnswer)
 	mux.HandleFunc("GET /stats", p.statsAnswer)
-	mux.HandleFunc("GET /settings", p.settings)
+	mux.HandleFunc("GET /admin", p.admin)
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
-	mux.Handle("POST /settings", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveSettings)))
+	mux.Handle("POST /admin", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveAdmin)))
+	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { // its old address
+		http.Redirect(w, r, "/admin", http.StatusMovedPermanently)
+	})
+	mux.HandleFunc("GET /ranges", p.rangesAnswer)
+	mux.HandleFunc("GET /profile", p.profileAnswer)
+	mux.HandleFunc("GET /log", p.logAnswer)
 	mux.HandleFunc("GET /static/{file}", p.serveStatic)
 	// robots.txt is the one answer without login: search engines stay out.
 	outer := http.NewServeMux()
@@ -141,20 +150,11 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 }
 
 // home is the page design (web/templates/home.html, web/static/sucrose.js).
-// The range limits travel on its <body>, so every view uses the setting.
 func (p *pages) home(w http.ResponseWriter, r *http.Request) {
-	ranges := store.DefaultRanges
-	if p.Data != nil {
-		var err error
-		if ranges, err = p.Data.Ranges(); err != nil {
-			internalError(w, err)
-			return
-		}
-	}
-	render(w, http.StatusOK, "home.html", struct {
-		User, Now string
-		Ranges    store.Ranges
-	}{p.User(r), p.Now().Format("2006-01-02 15:04:05 MST"), ranges})
+	render(w, http.StatusOK, "home.html", map[string]string{
+		"User": p.User(r),
+		"Now":  p.Now().Format("2006-01-02 15:04:05 MST"),
+	})
 }
 
 // render executes a template into a buffer first, so a template error becomes a

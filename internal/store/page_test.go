@@ -149,3 +149,22 @@ func TestAuditLog(t *testing.T) {
 		t.Errorf("paging: %+v more %v / %+v more %v", page, more, older, more2)
 	}
 }
+
+func TestProfileDocuments(t *testing.T) {
+	st, _ := openTemp(t)
+	if p, err := st.LatestProfile(); p != nil || err != nil {
+		t.Errorf("none: %s %v", p, err)
+	}
+	seed(t, st, "profile", `{"identifier":"p1","date":1000,"defaultProfile":"A"}`, `{"identifier":"p2","date":2000,"defaultProfile":"B"}`)
+	seed(t, st, "treatments",
+		`{"identifier":"s1","date":1000,"eventType":"Profile Switch","profile":"A"}`,
+		`{"identifier":"s2","date":3000,"eventType":"Profile Switch","profile":"B"}`,
+		`{"identifier":"n","date":2000,"eventType":"Note"}`)
+	if p, _ := st.LatestProfile(); !strings.Contains(string(p), `"B"`) {
+		t.Errorf("latest profile %s", p)
+	}
+	sw, err := st.ProfileSwitches()
+	if err != nil || len(sw) != 2 || !strings.Contains(string(sw[0]), `"s2"`) {
+		t.Errorf("switches %s %v", sw, err)
+	}
+}

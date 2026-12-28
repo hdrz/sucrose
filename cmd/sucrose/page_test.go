@@ -57,9 +57,9 @@ func TestThePageShowsTheUpload(t *testing.T) {
 		t.Errorf("/stats: %d %+v", resp.StatusCode, st)
 	}
 
-	// The ranges setting is saved and audited by the user's name.
-	form := url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}}
-	req, _ = http.NewRequest("POST", base+"/settings", strings.NewReader(form.Encode()))
+	// The ranges setting is saved (by the user's name) and read back by the pages.
+	form := url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "target": {"110"}, "high": {"160"}, "veryHigh": {"240"}}
+	req, _ = http.NewRequest("POST", base+"/admin", strings.NewReader(form.Encode()))
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	req.SetBasicAuth("alice", "secret-one-1")
 	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
@@ -69,15 +69,20 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	}
 	resp.Body.Close()
 	if resp.StatusCode != 303 {
-		t.Fatalf("save settings: %d", resp.StatusCode)
+		t.Fatalf("save ranges: %d", resp.StatusCode)
 	}
-	// The page carries the new limits.
-	req, _ = http.NewRequest("GET", base+"/", nil)
-	req.SetBasicAuth("alice", "secret-one-1")
-	resp, _ = http.DefaultClient.Do(req)
-	b, _ := io.ReadAll(resp.Body)
-	resp.Body.Close()
-	if !strings.Contains(string(b), `data-very-low="55" data-low="72" data-high="160" data-very-high="240"`) {
-		t.Errorf("ranges after save: %s", b)
+	for path, want := range map[string]string{
+		"/ranges":  `{"veryLow":55,"low":72,"target":110,"high":160,"veryHigh":240}`,
+		"/log":     `"action":"config.ranges"`,
+		"/profile": `"switches":[]`,
+	} {
+		req, _ = http.NewRequest("GET", base+path, nil)
+		req.SetBasicAuth("alice", "secret-one-1")
+		resp, _ = http.DefaultClient.Do(req)
+		b, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		if !strings.Contains(string(b), want) {
+			t.Errorf("%s: %s", path, b)
+		}
 	}
 }

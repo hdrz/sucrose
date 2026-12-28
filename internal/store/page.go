@@ -206,3 +206,21 @@ func (s *Store) AuditLog(before int64, limit int, kind string) ([]AuditEntry, bo
 	}
 	return out, more, rows.Err()
 }
+
+// LatestProfile returns the newest valid profile document, or nil.
+func (s *Store) LatestProfile() ([]byte, error) {
+	docs, err := s.SearchDocs("profile", Search{Sort: "date", Desc: true, Limit: 1})
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	return docs[0], nil
+}
+
+// ProfileSwitches returns the valid Profile Switch treatments, newest first
+// (at most 1000: years of switches).
+func (s *Store) ProfileSwitches() ([][]byte, error) {
+	return s.SearchDocs("treatments", Search{
+		Filters: []Filter{{Field: "eventType", Op: "eq", Value: "Profile Switch"}},
+		Sort:    "date", Desc: true, Limit: 1000,
+	})
+}
