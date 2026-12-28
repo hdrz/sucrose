@@ -24,6 +24,14 @@ type Docs interface {
 		check func(stored map[string]any) error) (store.SaveResult, error)
 	GetDoc(collection, identifier string) (store.StoredDoc, error)
 	SearchDocs(collection string, q store.Search) ([][]byte, error)
+	PutDoc(collection string, doc map[string]any, subject string,
+		check func(stored map[string]any) error) (store.SaveResult, error)
+	PatchDoc(collection, identifier string, patch map[string]any, who string,
+		check func(stored map[string]any) error) (store.SaveResult, error)
+	DeleteDoc(collection, identifier, who string, permanent bool,
+		check func(stored map[string]any) error) error
+	HistoryDocs(collection string, since int64, inclusive bool, limit int) ([]store.StoredDoc, error)
+	LastModified(collection string) (store.LastTimes, error)
 }
 
 // fallbackDateField is, per collection, the field that dates a doc without a
@@ -80,15 +88,8 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	var tooBig *http.MaxBytesError
-	if errors.As(err, &tooBig) {
-		v3Error(w, http.StatusRequestEntityTooLarge, "Request body too large")
-		return
-	}
-	doc, err := nsdoc.Decode(bytes.NewReader(body))
-	if err != nil || len(doc) == 0 {
-		v3Error(w, http.StatusBadRequest, nsdoc.ErrBadBody.Error())
+	doc, ok := readDoc(w, r)
+	if !ok {
 		return
 	}
 
@@ -146,11 +147,33 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 	}{http.StatusOK, identifier, true, res.SrvModified})
 }
 
-// writeDocError answers an *nsdoc.Error with its status and message, and
+// readDoc reads the request body: one JSON object of at most maxBody bytes.
+// Otherwise it answers 413 or 400 and returns false.
+func readDoc(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		v3Error(w, http.StatusRequestEntityTooLarge, "Request body too large")
+		return nil, false
+	}
+	doc, err := nsdoc.Decode(bytes.NewReader(body))
+	if err != nil || len(doc) == 0 {
+		v3Error(w, http.StatusBadRequest, nsdoc.ErrBadBody.Error())
+		return nil, false
+	}
+	return doc, true
+}
+
+// writeDocError answers an *nsdoc.Error with its status and message (only the
+// status when it has no message, as Nightscout's 404, 410 and 412), and
 // anything else with 500.
 func writeDocError(w http.ResponseWriter, err error) {
 	var docErr *nsdoc.Error
 	if errors.As(err, &docErr) {
+		if docErr.Message == "" {
+			writeJSON(w, docErr.Status, map[string]int{"status": docErr.Status})
+			return
+		}
 		v3Error(w, docErr.Status, docErr.Message)
 		return
 	}

@@ -3,6 +3,7 @@ package main_test
 import (
 	"encoding/json"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -230,5 +231,61 @@ func TestUploadThenFollowerReads(t *testing.T) {
 	}
 	if got, _ := json.Marshal(list[0]); string(got) != `{"date":1766577600000,"sgv":123}` {
 		t.Errorf("follower search result: %s", got)
+	}
+}
+
+// apiSend makes a request with a JWT and a body, and returns the status and
+// decoded answer.
+func apiSend(t *testing.T, method, url, jwt, body string) (int, map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest(method, url, strings.NewReader(body))
+	req.Header.Set("Authorization", "Bearer "+jwt)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var m map[string]any
+	json.NewDecoder(resp.Body).Decode(&m)
+	return resp.StatusCode, m
+}
+
+func TestFollowerSeesEditsAndDeletesInHistory(t *testing.T) {
+	db := tempDB(t)
+	phone := addSubject(t, db, "phone", "uploader")
+	parent := addSubject(t, db, "parent", "follower")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	base := "http://" + s.addr + "/api/v3"
+	phoneJWT, _ := requestJWT(t, "http://"+s.addr, phone)
+	parentJWT, _ := requestJWT(t, "http://"+s.addr, parent)
+
+	code, created := apiSend(t, "POST", base+"/treatments", phoneJWT,
+		`{"identifier":"t1","date":1766577600000,"utcOffset":60,"app":"AAPS","eventType":"Meal Bolus","carbs":45}`)
+	if code != 201 {
+		t.Fatalf("create: %d %v", code, created)
+	}
+	since := int64(created["lastModified"].(float64))
+
+	if code, body := apiSend(t, "PATCH", base+"/treatments/t1", phoneJWT, `{"identifier":"t1","app":"AAPS","eventType":"Meal Bolus","carbs":50}`); code != 200 {
+		t.Fatalf("patch: %d %v", code, body)
+	}
+	_, history := apiGet(t, base+"/treatments/history/"+strconv.FormatInt(since, 10), parentJWT)
+	list, _ := history["result"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["carbs"] != float64(50) {
+		t.Fatalf("history after patch: %v", history)
+	}
+	since = int64(list[0].(map[string]any)["srvModified"].(float64))
+
+	if code, body := apiSend(t, "DELETE", base+"/treatments/t1", phoneJWT, ""); code != 200 {
+		t.Fatalf("delete: %d %v", code, body)
+	}
+	_, history = apiGet(t, base+"/treatments/history/"+strconv.FormatInt(since, 10), parentJWT)
+	list, _ = history["result"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["isValid"] != false {
+		t.Errorf("history after delete: %v", history)
+	}
+	if code, _ := apiSend(t, "DELETE", base+"/treatments/t1", parentJWT, ""); code != 403 {
+		t.Errorf("follower delete: %d", code)
 	}
 }

@@ -154,6 +154,29 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   returns only those fields (identifier too only when listed). `limit` 1–1000
   (default 1000), `skip` ≥ 0; no setting. Deleted documents are never returned.
 
+## v3 history, update and delete (maintainer, 2026-12-28)
+
+- PUT, PATCH, DELETE and HISTORY for all six collections in one code path, as
+  Nightscout. `/api/v3/lastModified` per readable collection: the later of the newest
+  `srvModified` and the newest `date` (entries) or `created_at` (others), deleted
+  documents included.
+- DELETE keeps the document (`isValid:false`, new `srvModified`, `modifiedBy`), so
+  HISTORY shows it; deleting again answers `200` and bumps `srvModified`.
+  `?permanent=true` removes the row (followers only learn it through the socket,
+  PR 9). Deleted documents are kept until the retention work (PR 12).
+- PATCH sets top-level fields (a nested object is replaced whole, `null` is stored),
+  no date normalisation, immutable fields must match, `modifiedBy` = caller.
+  PUT inserts (`201`, needs create) or replaces (`200`, needs update; keeps
+  `srvCreated`, sets `subject`); the URL identifier wins. Both: `410` on a deleted
+  document, `412` when `If-Unmodified-Since` is older than the stored change (whole
+  seconds). No treatment-duration normalisation (as PR 4).
+- HISTORY `/history/<time>` (after it) or `/history` with a `Last-Modified` header (at
+  or after, whole seconds), oldest change first, deleted documents included, limit
+  1000, `fields`; `ETag W/"<ms>"` and `Last-Modified` of the newest change. Settings
+  needs admin. A bad header is `400` (Nightscout returns an empty list).
+- Audit actions: `doc.update` (PUT replace), `doc.patch`, `doc.delete`, `doc.purge`
+  (permanent; before only); a PUT that inserts is a create, not audited.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
