@@ -85,13 +85,19 @@ func (a *api) v1Read(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	perms, ok, err := a.v1Permissions(r)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
+	var perms []string
+	_, ok := a.guarded(w, r, func() (caller, error) {
+		p, ok, err := a.v1Permissions(r)
+		if err != nil {
+			return caller{}, err
+		}
+		if !ok { // a header that matches nothing is a guess; no header is not
+			return caller{}, errAuth{"bad api-secret", r.Header.Get("api-secret") != ""}
+		}
+		perms = p
+		return caller{permissions: p}, nil
+	}, func(errAuth) { v1Unauthorized(w) })
 	if !ok {
-		v1Unauthorized(w)
 		return
 	}
 	if perm := "api:" + name + ":read"; !auth.Permitted(perms, perm) {

@@ -6,12 +6,15 @@ package nsapi
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
 	"sucrose/internal/store"
 )
 
@@ -50,6 +53,9 @@ type Config struct {
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
+
+	// Guard delays an address after failed authentication; nil for none.
+	Guard *guard.Throttle
 
 	// StorageVersion is reported by /version, e.g. the SQLite version.
 	StorageVersion string
@@ -139,16 +145,58 @@ const (
 )
 
 // errAuth is an authentication failure; message is what the client is told.
-type errAuth struct{ message string }
+// errAuth is a refused authentication. guess: a credential was sent and is
+// wrong, which counts against the address (guard.Throttle); a missing
+// credential or an expired JWT does not.
+type errAuth struct {
+	message string
+	guess   bool
+}
 
 func (e errAuth) Error() string { return e.message }
+
+// guarded runs an authentication check for the request's address: while the
+// address must wait after failed attempts it answers 429 at once; a wrong
+// credential counts (and is logged without the credential); a success clears
+// the address. refuse answers an errAuth in the endpoint's own form.
+func (a *api) guarded(w http.ResponseWriter, r *http.Request, check func() (caller, error), refuse func(errAuth)) (caller, bool) {
+	client := guard.Client(r)
+	if wait := a.Guard.Wait(client); wait > 0 {
+		tooManyFailures(w, wait)
+		return caller{}, false
+	}
+	c, err := check()
+	var authErr errAuth
+	if errors.As(err, &authErr) { // errors.As: is err an errAuth? If so, copy it into authErr.
+		if authErr.guess {
+			wait := a.Guard.Fail(client)
+			log.Printf("auth: failed API authentication from %s: %s (next try in %s)", client, authErr.message, wait)
+		}
+		refuse(authErr)
+		return caller{}, false
+	}
+	if err != nil {
+		internalError(w, err)
+		return caller{}, false
+	}
+	a.Guard.Succeed(client)
+	return c, true
+}
+
+// tooManyFailures answers 429 with Retry-After, in the {status, message} form
+// all API versions use.
+func tooManyFailures(w http.ResponseWriter, wait time.Duration) {
+	secs := guard.RetryAfter(wait)
+	w.Header().Set("Retry-After", strconv.Itoa(secs))
+	v3Error(w, http.StatusTooManyRequests, fmt.Sprintf("Too many failed logins, try again in %d s", secs))
+}
 
 // bySubjectToken looks up the subject that owns accessToken.
 // It returns errAuth when there is none, or another error when the store fails.
 func (a *api) bySubjectToken(accessToken string) (caller, error) {
 	sub, err := a.Subject(auth.TokenHash(accessToken))
 	if errors.Is(err, store.ErrNotFound) {
-		return caller{}, errAuth{msgBadToken}
+		return caller{}, errAuth{msgBadToken, true}
 	}
 	if err != nil {
 		return caller{}, err
@@ -164,11 +212,11 @@ func (a *api) authenticate(r *http.Request) (caller, error) {
 	// Split into exactly two words; "bearer" in any case, as Nightscout's v3 does.
 	scheme, jwt, ok := strings.Cut(r.Header.Get("Authorization"), " ")
 	if !ok || !strings.EqualFold(scheme, "bearer") || jwt == "" || strings.Contains(jwt, " ") {
-		return caller{}, errAuth{msgMissingToken}
+		return caller{}, errAuth{msgMissingToken, false} // also AAPS's plain "Bearer" before its first login
 	}
 	accessToken, err := auth.VerifyJWT(a.JWTKey, jwt, a.Now())
 	if err != nil {
-		return caller{}, errAuth{msgBadToken}
+		return caller{}, errAuth{msgBadToken, !errors.Is(err, auth.ErrExpiredJWT)}
 	}
 	return a.bySubjectToken(accessToken)
 }
@@ -180,14 +228,9 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 	if fromJWT, err := auth.VerifyJWT(a.JWTKey, accessToken, a.Now()); err == nil {
 		accessToken = fromJWT
 	}
-	c, err := a.bySubjectToken(accessToken)
-	var authErr errAuth
-	if errors.As(err, &authErr) { // errors.As: is err an errAuth? If so, copy it into authErr.
-		v2Unauthorized(w)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	c, ok := a.guarded(w, r, func() (caller, error) { return a.bySubjectToken(accessToken) },
+		func(errAuth) { v2Unauthorized(w) })
+	if !ok {
 		return
 	}
 	jwt, iat, exp := auth.SignJWT(a.JWTKey, accessToken, a.Now())
@@ -203,14 +246,8 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 // debugCheck: GET /api/v2/authorization/debug/check/{permission} tells whether
 // the caller's JWT has the permission. AAPS asks it for the settings rights.
 func (a *api) debugCheck(w http.ResponseWriter, r *http.Request) {
-	c, err := a.authenticate(r)
-	var authErr errAuth
-	if errors.As(err, &authErr) {
-		v2Unauthorized(w)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	c, ok := a.guarded(w, r, func() (caller, error) { return a.authenticate(r) }, func(errAuth) { v2Unauthorized(w) })
+	if !ok {
 		return
 	}
 	if !auth.Permitted(c.permissions, r.PathValue("permission")) {
@@ -254,14 +291,8 @@ func (a *api) version(w http.ResponseWriter, r *http.Request) {
 // collection ("crud" letters). All six collections are always listed, "" for
 // none: AAPS cannot read the answer when one is missing.
 func (a *api) status(w http.ResponseWriter, r *http.Request) {
-	c, err := a.authenticate(r)
-	var authErr errAuth
-	if errors.As(err, &authErr) {
-		v3Error(w, http.StatusUnauthorized, authErr.message)
-		return
-	}
-	if err != nil {
-		internalError(w, err)
+	c, ok := a.v3Caller(w, r)
+	if !ok {
 		return
 	}
 	info := a.versionInfo()
