@@ -261,7 +261,8 @@ CREATE INDEX docs_created  ON docs (collection, created_at);
 
 Other tables (ordinary columns): `users (name, password_hash)`,
 `subjects (name, token_hash, token_sha1, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
-`audit_log (at, who, action, collection, identifier, before_json, after_json)`.
+`audit_log (at, who, action, collection, identifier, before_json, after_json)`,
+`config (name, value)` (settings such as the ranges, JSON).
 
 - Rare filters use `json_extract(doc, ?)`; the field name is validated
   (`[A-Za-z0-9_.]`) and passed as a parameter.
@@ -298,12 +299,37 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
 | WS | `/socket.io/` (namespace `/storage`) | push |
 | GET | `/` | web page (graphs) |
 
-## Web page
+## Web page (maintainer, 2026-12-28)
 
-- Read-only to start with: glucose graph with treatments, time in range, daily patterns.
-- Plot library embedded in the binary; TODO (maintainer): uPlot suggested.
-- Glucose is stored in mg/dL (as Nightscout does); TODO (maintainer): display unit.
-- Later: live updates via Server-Sent Events from the push hub.
+- Plot library: **uPlot 1.6.32** (MIT, 51 KB), embedded under `web/static/` and served
+  by sucrose (no CDN). Chosen over Chart.js, Plotly, Chartist, Frappe Charts,
+  ApexCharts (not open source any more) and Perspective; see the comparison in the
+  PR 10 discussion: uPlot draws every time-axis chart the Tidepool/Clarity reports
+  need (lines, dots, steps, bars, percentile bands, overlays, small multiples, box
+  plots via a draw hook); bars, calendar and numbers are HTML/CSS; statistics are
+  computed in Go.
+- PR 10, the **daily view**: current glucose (large) with trend arrow, change since
+  the last reading and its age (stale after 10 min); a graph of glucose dots coloured
+  by range on the shaded target band, with carb and bolus markers carrying small text
+  labels (SMBs smaller); uPlot's legend shows the value under the cursor; a status
+  panel (IOB, COB, last loop, reservoir, pump and phone battery). Ranges 3/6/12/24 h
+  (default 6), 48 h, 7 days, remembered per browser. Basal comes later.
+- The page is static HTML plus `web/static/app.js`; it fetches `GET /data?hours=N`
+  (compact arrays) behind the web login. Refreshed every 60 s and when the tab becomes
+  visible. Phone-friendly, dark mode follows the system, browser time zone, English.
+- Unit: mg/dL by default, a per-browser switch to mmol/L (one decimal, ÷ 18.0182 as
+  Nightscout). Everything is stored and computed in mg/dL.
+- **Ranges** are a server setting (table `config`), the same for every browser:
+  very low < 54, low < 70, high > 180, very high > 250 mg/dL by default (2019
+  consensus). Changed on `/settings` (entered in the browser's unit, stored in
+  mg/dL, very low < low < high < very high), saved by POST behind the login with
+  `http.CrossOriginProtection`, audited (`config.ranges`).
+- Security: strict `Content-Security-Policy` (own scripts and styles only, no inline
+  JavaScript); every page, `/data` and `/static/` need the login; document text is
+  shown as text only.
+- PR 11, the **statistics report** (Tidepool/Clarity style): AGP percentile bands,
+  time-in-ranges bar, GMI/SD/CV/sensor usage, daily overlay, hourly patterns,
+  insulin/carb summary, comparing two periods. The live page (SSE) follows it.
 
 ## Operations
 
