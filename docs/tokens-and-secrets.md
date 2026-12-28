@@ -103,8 +103,9 @@ is for **`API_SECRET`**, the passphrase a *person* chooses, not for access token
 - **The v1 API secret for xDrip+ (PR 8, `sucrose set-secret`)** is chosen by you, so
   it gets Nightscout's rules: at least 12 characters, a warning below 60 bits
   (maintainer, 2026-12-27).
-- **Web-page passwords** stay at 6 characters while developing; they are slow to guess
-  anyway (bcrypt). Revisit before the first deployment (maintainer, 2026-12-27).
+- **Web-page passwords** need at least 10 characters, with a warning below 60 bits
+  (maintainer, 2026-12-28). Guessing is slow anyway: bcrypt, and each wrong password
+  makes the address wait twice as long (1 s, 2 s, 4 s … up to 5 minutes).
 
 ## One security note
 

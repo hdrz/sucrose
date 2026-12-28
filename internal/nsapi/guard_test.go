@@ -45,7 +45,9 @@ func TestWrongCredentialsAreDelayed(t *testing.T) {
 		}
 	}
 	status := func(path, authorization string, headers ...string) func() int {
-		return func() int { return send(t, h, "GET", path, "", "", append(headers, "Authorization: "+authorization)...).Code }
+		return func() int {
+			return send(t, h, "GET", path, "", "", append(headers, "Authorization: "+authorization)...).Code
+		}
 	}
 	expired, _, _ := auth.SignJWT(key, uploaderToken, clock.Add(-9*time.Hour))
 	forged, _, _ := auth.SignJWT([]byte("another key"), uploaderToken, *clock)

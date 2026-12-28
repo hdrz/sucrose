@@ -129,8 +129,9 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   - `sucrose user add -db FILE NAME` reads the password from stdin; run again for an
     existing name to change the password. `sucrose user delete -db FILE NAME`.
     Both are audited.
-  - Passwords: at least 6 characters, no other rules, while developing; revisit before
-    the first deployment (maintainer, 2026-12-27).
+  - Passwords: at least 10 characters, a warning below 60 bits (maintainer,
+    2026-12-28, PR 13; 6 while developing before that). Wrong ones delay the address
+    (see "Hardening").
   - bcrypt costs ~50–80 ms per check and basic auth sends the password on every
     request, so verified logins are cached in memory for 10 minutes. Each request still
     reads the user's stored hash (cheap); the cache key is SHA-256 of name + password +
