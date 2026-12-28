@@ -68,42 +68,77 @@ func TestHeaders(t *testing.T) {
 	}
 }
 
+// attempt is one checked attempt: Begin, then Fail (wrong) or Done.
+func attempt(th *guard.Throttle, key string, wrong bool) (bool, time.Duration) {
+	ok, wait := th.Begin(key)
+	if !ok {
+		return false, wait
+	}
+	if wrong {
+		return true, th.Fail(key)
+	}
+	th.Done(key)
+	return true, 0
+}
+
 func TestThrottleDoublesUpToFiveMinutes(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	th := guard.NewThrottle(func() time.Time { return now })
-	if th.Wait("a") != 0 {
-		t.Fatal("a new address must not wait")
-	}
 	want := []time.Duration{1, 2, 4, 8, 16, 32, 64, 128, 256, 300, 300}
 	for i, w := range want {
-		if got := th.Fail("a"); got != w*time.Second {
-			t.Errorf("failure %d: wait %v, want %v", i+1, got, w*time.Second)
+		ok, got := attempt(th, "a", true)
+		if !ok || got != w*time.Second {
+			t.Errorf("failure %d: ok %v wait %v, want %v", i+1, ok, got, w*time.Second)
 		}
-	}
-	if th.Wait("a") != 300*time.Second || th.Wait("b") != 0 {
-		t.Errorf("waits a=%v b=%v", th.Wait("a"), th.Wait("b"))
-	}
-	now = now.Add(100 * time.Second)
-	if th.Wait("a") != 200*time.Second {
-		t.Errorf("after 100 s: %v", th.Wait("a"))
-	}
-	th.Succeed("a")
-	if th.Wait("a") != 0 || th.Fail("a") != time.Second {
-		t.Error("a success must clear the address")
+		if ok, _ := th.Begin("a"); ok {
+			t.Errorf("failure %d: a new attempt was allowed during the wait", i+1)
+		}
+		if ok, _ := th.Begin("b"); !ok {
+			t.Error("another key must not wait")
+		}
+		th.Done("b")
+		now = now.Add(w * time.Second)
 	}
 }
 
-func TestThrottleForgetsQuietAddresses(t *testing.T) {
+func TestASuccessDoesNotResetTheCount(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	th := guard.NewThrottle(func() time.Time { return now })
-	th.Fail("a")
-	th.Fail("a")
-	now = now.Add(31 * time.Minute)
-	if th.Fail("a") != time.Second {
-		t.Error("an address quiet for 30 minutes must start again at 1 s")
+	attempt(th, "a", true) // 1 s
+	now = now.Add(time.Second)
+	attempt(th, "a", false) // a valid credential from the same key
+	if _, wait := attempt(th, "a", true); wait != 2*time.Second {
+		t.Errorf("guess, success, guess: wait %v, want 2 s (a success must not reset)", wait)
 	}
-	if th.Len() != 1 {
-		t.Errorf("%d entries", th.Len())
+}
+
+func TestOneAttemptAtATime(t *testing.T) {
+	th := guard.NewThrottle(nil)
+	if ok, _ := th.Begin("a"); !ok {
+		t.Fatal("first attempt refused")
+	}
+	// While the first is being checked, a second (sent in parallel) must wait.
+	if ok, wait := th.Begin("a"); ok || wait <= 0 {
+		t.Errorf("parallel attempt: ok %v wait %v", ok, wait)
+	}
+	th.Done("a")
+	if ok, _ := th.Begin("a"); !ok {
+		t.Error("after the first finished, a new attempt must be allowed")
+	}
+	th.Done("a")
+	if th.Len() != 0 {
+		t.Errorf("%d entries after successes only, want 0", th.Len())
+	}
+}
+
+func TestThrottleForgetsQuietKeys(t *testing.T) {
+	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
+	th := guard.NewThrottle(func() time.Time { return now })
+	attempt(th, "a", true)
+	attempt(th, "a", true)
+	now = now.Add(31 * time.Minute)
+	if _, wait := attempt(th, "a", true); wait != time.Second {
+		t.Errorf("after 30 quiet minutes: wait %v, want 1 s again", wait)
 	}
 	now = now.Add(31 * time.Minute)
 	th.Wait("other") // any use sweeps
@@ -112,21 +147,54 @@ func TestThrottleForgetsQuietAddresses(t *testing.T) {
 	}
 }
 
-func TestThrottleHasABoundedSize(t *testing.T) {
+func TestAFullTableDropsTheLeastPunished(t *testing.T) {
 	now := time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
 	th := guard.NewThrottle(func() time.Time { return now })
-	for i := 0; i < 20000; i++ {
-		th.Fail(string(rune(i + 1000)))
+	for i := 0; i < 5; i++ { // the attacker's own key, well punished: 16 s left at the end
+		attempt(th, "attacker", true)
+		if i < 4 {
+			now = now.Add(time.Duration(1<<i) * time.Second)
+		}
+	}
+	for i := 0; i < 20000; i++ { // then a flood of fresh keys
+		attempt(th, string(rune(i+1000)), true)
 	}
 	if th.Len() > 10000 {
 		t.Errorf("%d entries, want at most 10000", th.Len())
+	}
+	if th.Wait("attacker") == 0 {
+		t.Error("the flood wiped the attacker's delay")
 	}
 }
 
 func TestNilThrottleDoesNothing(t *testing.T) {
 	var th *guard.Throttle
-	if th.Wait("a") != 0 || th.Fail("a") != 0 {
+	if ok, wait := th.Begin("a"); !ok || wait != 0 || th.Fail("a") != 0 || th.Wait("a") != 0 {
 		t.Error("a nil throttle must never delay")
 	}
-	th.Succeed("a")
+	th.Done("a")
+}
+
+func TestTooManyText(t *testing.T) {
+	if got := guard.TooManyText(1500 * time.Millisecond); got != "Too many failed logins, try again in 2 s" {
+		t.Errorf("%q", got)
+	}
+}
+
+func TestAPIKeyNamesTheSubject(t *testing.T) {
+	cases := map[string]string{
+		"phone-0123456789abcdef":  "api 1.2.3.4 phone",
+		"parent_xdr-0123456789ab": "api 1.2.3.4 parent_xdr",
+		"no-dash-here-but-dashes": "api 1.2.3.4 no-dash-here-but",
+		"nodash":                  "api 1.2.3.4 ?",
+		"":                        "api 1.2.3.4 ?",
+	}
+	for token, want := range cases {
+		if got := guard.APIKey("1.2.3.4", token); got != want {
+			t.Errorf("APIKey(%q) = %q, want %q", token, got, want)
+		}
+	}
+	if guard.WebKey("1.2.3.4") != "web 1.2.3.4" {
+		t.Error("web key")
+	}
 }
