@@ -62,6 +62,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/v3/version", a.version)
 	mux.HandleFunc("GET /api/v3/status", a.status)
 	// The fixed paths above win over these patterns: the most specific one matches.
+	mux.HandleFunc("GET /api/v3/{collection}", a.search)
 	mux.HandleFunc("POST /api/v3/{collection}", a.create)
 	mux.HandleFunc("GET /api/v3/{collection}/{identifier}", a.read)
 	return mux
