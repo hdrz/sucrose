@@ -249,3 +249,25 @@ func TestLastModified(t *testing.T) {
 		t.Errorf("no JWT: %d", w.Code)
 	}
 }
+
+func TestEveryCommittedWriteIsPushed(t *testing.T) {
+	h, _ := newAPI(t)
+	jwt := jwtFor(t, h, uploaderToken)
+	follower := jwtFor(t, h, followerToken)
+	push := lastPush
+
+	upload(t, h, jwt, "treatments", meal)                                                                         // create
+	send(t, h, "POST", "/api/v3/treatments", jwt, meal)                                                           // dedup: update
+	send(t, h, "PATCH", "/api/v3/treatments/t1", jwt, `{"carbs":50}`)                                             // update
+	send(t, h, "PATCH", "/api/v3/treatments/t1", jwt, `{"eventType":"x"}`)                                        // refused: nothing
+	send(t, h, "PUT", "/api/v3/settings/s1", follower, `{"date":1766577600000,"utcOffset":0,"app":"AAPS"}`)       // create
+	send(t, h, "PUT", "/api/v3/settings/s1", follower, `{"date":1766577600000,"utcOffset":0,"app":"AAPS","v":2}`) // update
+	send(t, h, "DELETE", "/api/v3/treatments/t1", jwt, "")                                                        // delete
+	send(t, h, "DELETE", "/api/v3/settings/s1?permanent=true", jwt, "")                                           // delete
+	send(t, h, "DELETE", "/api/v3/settings/s1", jwt, "")                                                          // 404: nothing
+
+	want := "create treatments t1|update treatments t1|update treatments t1|create settings s1|update settings s1|delete treatments t1|delete settings s1"
+	if got := strings.Join(push.events, "|"); got != want {
+		t.Errorf("pushed:\n got %s\nwant %s", got, want)
+	}
+}

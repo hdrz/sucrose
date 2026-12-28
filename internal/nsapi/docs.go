@@ -129,6 +129,7 @@ func (a *api) create(w http.ResponseWriter, r *http.Request) {
 	}
 
 	identifier := doc["identifier"].(string) // ValidateCreate made sure it is a string
+	a.publishSaved(col, res)
 	w.Header().Set("Last-Modified", time.UnixMilli(res.SrvModified).UTC().Format(http.TimeFormat))
 	w.Header().Set("Location", "/api/v3/"+col+"/"+identifier)
 	if res.Created {
@@ -162,6 +163,16 @@ func readDoc(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 		return nil, false
 	}
 	return doc, true
+}
+
+// publishSaved pushes an insert as create and a replacement as update, as
+// Nightscout does.
+func (a *api) publishSaved(col string, res store.SaveResult) {
+	event := "update"
+	if res.Created {
+		event = "create"
+	}
+	a.publish(event, col, res.JSON, "")
 }
 
 // writeDocError answers an *nsdoc.Error with its status and message (only the
