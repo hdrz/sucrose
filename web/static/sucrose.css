@@ -163,4 +163,5 @@ form.settings input[type=number] { padding: 8px 10px; border: 1px solid var(--gr
 form.settings .actions { grid-column: 1 / -1; display: flex; gap: 16px; align-items: center; margin-top: 6px }
 .saved { color: var(--target); margin-top: 12px }
 .error { color: var(--low); margin-top: 12px }
-footer a { color: inherit }
+a.btn { color: var(--fg); text-decoration: none }
+.foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 16px }
