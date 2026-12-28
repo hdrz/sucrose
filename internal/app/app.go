@@ -1,23 +1,41 @@
 // Package app holds the web pages of sucrose: routing, templates and handlers.
-// It contains no SQL; data access goes through internal/store (from PR 2).
+// It contains no SQL; data comes through the Data interface (internal/store).
 package app
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"html/template"
+	"io/fs"
 	"log"
 	"net/http"
+	"path"
 	"time"
 
+	"sucrose/internal/store"
 	"sucrose/web"
 )
+
+// Data is what the pages read and write. *store.Store has these methods.
+type Data interface {
+	Glucose(from, to int64) ([]store.Reading, error)
+	LatestGlucose(n int) ([]store.Reading, error)
+	Treatments(from, to int64) ([]store.Treatment, error)
+	LatestDeviceStatus() ([]byte, error)
+	Ranges() (store.Ranges, error)
+	SetRanges(r store.Ranges, who string) error
+}
 
 // Config is what the web pages need from the outside world.
 type Config struct {
 	// User returns the logged-in user's name for a request, or "" when nobody is
-	// logged in. main injects it: a fixed dev user now, basic auth against the
-	// users table from PR 2. Tests inject their own.
+	// logged in. main injects basic auth against the users table; tests inject
+	// their own.
 	User func(*http.Request) string
+
+	// Data is the store.
+	Data Data
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
@@ -28,33 +46,64 @@ type Config struct {
 // the first test run instead of by a user.
 var templates = template.Must(template.ParseFS(web.Templates, "templates/*.html"))
 
+// contentSecurityPolicy lets the page load only sucrose's own scripts, styles
+// and data: no inline JavaScript, no other site, no framing.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self'; " +
+	"img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; " +
+	"form-action 'self'; frame-ancestors 'none'"
+
+type pages struct {
+	Config
+	static map[string]staticFile
+}
+
 // New returns the http.Handler for the web pages.
 func New(cfg Config) http.Handler {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
+	p := &pages{Config: cfg, static: loadStatic()}
 
 	mux := http.NewServeMux()
 	// "/{$}" matches only "/" itself; a plain "/" pattern would match every path.
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
-		user := cfg.User(r)
-		if user == "" {
+	mux.HandleFunc("GET /{$}", p.home)
+	mux.HandleFunc("GET /data", p.data)
+	mux.HandleFunc("GET /settings", p.settings)
+	// CrossOriginProtection refuses a POST that another site's page makes the
+	// browser send (it checks the Sec-Fetch-Site and Origin headers).
+	mux.Handle("POST /settings", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveSettings)))
+	mux.HandleFunc("GET /static/{file}", p.serveStatic)
+	return p.loginRequired(mux)
+}
+
+// loginRequired asks for the login on every path, and sets the security
+// headers on every answer.
+func (p *pages) loginRequired(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		if p.User(r) == "" {
 			// Ask the browser to show its login dialog.
-			w.Header().Set("WWW-Authenticate", `Basic realm="sucrose"`)
+			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)
 			http.Error(w, "login required", http.StatusUnauthorized)
 			return
 		}
-		render(w, "home.html", map[string]string{
-			"User": user,
-			"Now":  cfg.Now().Format("2006-01-02 15:04:05 MST"),
-		})
+		next.ServeHTTP(w, r)
 	})
-	return mux
+}
+
+func (p *pages) home(w http.ResponseWriter, r *http.Request) {
+	render(w, http.StatusOK, "home.html", map[string]string{
+		"User": p.User(r),
+		"Now":  p.Now().Format("2006-01-02 15:04:05 MST"),
+	})
 }
 
 // render executes a template into a buffer first, so a template error becomes a
 // clean 500 instead of a half-written page.
-func render(w http.ResponseWriter, name string, data any) {
+func render(w http.ResponseWriter, status int, name string, data any) {
 	var buf bytes.Buffer
 	if err := templates.ExecuteTemplate(&buf, name, data); err != nil {
 		log.Printf("render %s: %v", name, err)
@@ -62,5 +111,63 @@ func render(w http.ResponseWriter, name string, data any) {
 		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(status)
 	w.Write(buf.Bytes())
+}
+
+func internalError(w http.ResponseWriter, err error) {
+	log.Printf("app: %v", err)
+	http.Error(w, "internal error", http.StatusInternalServerError)
+}
+
+// staticFile is an embedded file with its type and a hash of its content.
+type staticFile struct {
+	body        []byte
+	contentType string
+	etag        string
+}
+
+var staticTypes = map[string]string{
+	".js":  "text/javascript; charset=utf-8",
+	".css": "text/css; charset=utf-8",
+	".txt": "text/plain; charset=utf-8",
+}
+
+// loadStatic reads web/static once. The ETag (a hash of the content) lets
+// the browser keep a file until a new sucrose build changes it.
+func loadStatic() map[string]staticFile {
+	files := map[string]staticFile{}
+	entries, err := fs.ReadDir(web.Static, "static")
+	if err != nil {
+		panic(err) // the files are compiled in; a missing directory is a build error
+	}
+	for _, e := range entries {
+		body, err := fs.ReadFile(web.Static, "static/"+e.Name())
+		if err != nil {
+			panic(err)
+		}
+		sum := sha256.Sum256(body)
+		files[e.Name()] = staticFile{
+			body:        body,
+			contentType: staticTypes[path.Ext(e.Name())],
+			etag:        `"` + hex.EncodeToString(sum[:8]) + `"`,
+		}
+	}
+	return files
+}
+
+func (p *pages) serveStatic(w http.ResponseWriter, r *http.Request) {
+	f, ok := p.static[r.PathValue("file")]
+	if !ok || f.contentType == "" {
+		http.NotFound(w, r)
+		return
+	}
+	w.Header().Set("ETag", f.etag)
+	w.Header().Set("Cache-Control", "no-cache") // keep it, but check the ETag each time
+	if r.Header.Get("If-None-Match") == f.etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	w.Header().Set("Content-Type", f.contentType)
+	w.Write(f.body)
 }
