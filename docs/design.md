@@ -314,9 +314,22 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   time in ranges with consensus goals, a typical day as percentile bands, all days
   or compared with the period before, by time of day, by weekday, each day's
   ranges, insulin and carbs). This covers most of the PR 11 statistics report.
-- The statistics are computed in the browser (sucrose.js) from the readings, tested
-  with Node (`web/js_test.mjs`): mean, population SD, CV = SD/mean, GMI = 3.31 +
-  0.02392 × mean, shares per range (180 in range, 250 high), percentiles.
+- **Statistics** (maintainer, 2026-12-28, PR 11): the Statistics view's numbers are
+  computed in Go (`internal/stats`, `GET /stats?days=7|14|30|90&tz=Area/City`, in the
+  browser's time zone; `time/tzdata` is compiled in). Mean, population SD, CV =
+  SD/mean, GMI = 3.31 + 0.02392 × mean (shown greyed with "needs 14 days and 70%
+  sensor wear" unless the consensus condition holds), shares per range (the high
+  limit counts as in range), sensor wear (readings / 288 a day), per day with data:
+  bolus, SMB, carbs; by 4-hour block, weekday and day; the typical day as 5/25/50/75/
+  95 % per quarter hour pooled with its neighbours; the period before (compared when
+  it has readings on 70 % of its days); **events**: at least 15 minutes beyond a limit,
+  ending once 15 minutes back (or at a gap over 30 minutes), with count, average
+  length and the 4-hour block most start in. "All days" draws raw readings from
+  `/data`. The Now and Days views keep their small figures in the browser
+  (sucrose.js, tested with Node). 90 days on demo.db: 165 ms, 40 KB.
+- Not yet: basal insulin (profile schedule + temp basals, time zones): a later PR;
+  insulin totals are bolus + SMB. Live push to the page (SSE) is dropped: the page
+  refreshes every 30 s at about 2 ms per request.
 - Plot library: **uPlot 1.6.32** (MIT), embedded; chosen over Chart.js, Plotly,
   Chartist, Frappe Charts, ApexCharts (not open source any more) and Perspective.
 - `GET /data?from=&to=` (Unix s, from inclusive, to exclusive, ≤ 400 days):
