@@ -101,8 +101,11 @@ func TestFollowerSocketGetsTheUpload(t *testing.T) {
 		answer <- string(b)
 	}()
 	time.Sleep(200 * time.Millisecond) // let the GET reach the server and wait
+	// Well under the poll's 25 s. Up to the 3 s grace is allowed: the client
+	// sometimes opens a spare connection it never uses, which the server
+	// closes only after that grace.
 	start := time.Now()
-	if code := s.stop(t); code != 0 || time.Since(start) > 2*time.Second {
+	if code := s.stop(t); code != 0 || time.Since(start) > 4*time.Second {
 		t.Errorf("stop with a waiting poll: exit %d after %v", code, time.Since(start))
 	}
 	select {

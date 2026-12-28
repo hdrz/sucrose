@@ -165,11 +165,16 @@ func serve(args []string, stdout, stderr io.Writer) int {
 
 	// Close the sockets first: a waiting long-poll would hold Shutdown up for
 	// up to 25 s. Then stop accepting, let running requests finish (at most
-	// 5 s), and return.
+	// 3 s), and return.
 	hub.Close()
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
-	if err := srv.Shutdown(shutdownCtx); err != nil {
+	if err := srv.Shutdown(shutdownCtx); errors.Is(err, context.DeadlineExceeded) {
+		// Still open after the grace time: usually a connection a client opened
+		// but never sent a request on (Shutdown counts those as busy for 5 s).
+		// Nothing is lost by closing it now.
+		srv.Close()
+	} else if err != nil {
 		fmt.Fprintln(stderr, "sucrose: shutdown:", err)
 		return 1
 	}
