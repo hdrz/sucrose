@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"compress/gzip"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +24,9 @@ type fakeData struct {
 	ranges     store.Ranges
 	setBy      string
 	askedFrom  int64
+	profile    []byte
+	switches   [][]byte
+	logAsked   string
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -50,6 +54,13 @@ func (f *fakeData) Ranges() (store.Ranges, error)                        { retur
 func (f *fakeData) SetRanges(r store.Ranges, who string) error {
 	f.ranges, f.setBy = r, who
 	return nil
+}
+func (f *fakeData) LatestProfile() ([]byte, error)     { return f.profile, nil }
+func (f *fakeData) ProfileSwitches() ([][]byte, error) { return f.switches, nil }
+func (f *fakeData) AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error) {
+	f.logAsked = fmt.Sprint(before, " ", limit, " ", kind)
+	return []store.AuditEntry{{ID: 7, At: 1798463847337, Who: "cli", Action: "subject.token", Collection: "subjects",
+		Identifier: "parent", Before: []byte(`{"name":"parent","role":"follower"}`), After: []byte(`{"name":"parent","role":"follower"}`)}}, true, nil
 }
 
 var pageNow = time.Date(2026, 12, 28, 12, 0, 0, 0, time.UTC)
@@ -90,7 +101,7 @@ func get(h http.Handler, path string, headers ...string) *httptest.ResponseRecor
 
 func TestEveryPathNeedsTheLogin(t *testing.T) {
 	h := app.New(app.Config{User: noUser, Data: &fakeData{}})
-	for _, path := range []string{"/", "/data", "/status", "/stats", "/settings", "/static/sucrose.js", "/static/uPlot.iife.min.js", "/nope"} {
+	for _, path := range []string{"/", "/data", "/status", "/stats", "/admin", "/ranges", "/profile", "/log", "/settings", "/static/sucrose.js", "/static/uPlot.iife.min.js", "/nope"} {
 		if w := get(h, path); w.Code != 401 {
 			t.Errorf("%s without login: %d", path, w.Code)
 		}
@@ -115,12 +126,10 @@ func TestSecurityHeaders(t *testing.T) {
 }
 
 func TestHomePageLoadsTheDesign(t *testing.T) {
-	h, data := newPage(t)
-	data.ranges = store.Ranges{VeryLow: 55, Low: 72, High: 160, VeryHigh: 240}
+	h, _ := newPage(t)
 	body := get(h, "/").Body.String()
 	for _, want := range []string{`src="/static/uPlot.iife.min.js"`, `src="/static/sucrose.js"`, `href="/static/sucrose.css"`,
-		`id="view-now"`, `id="view-days"`, `id="view-stats"`, `href="/settings"`,
-		`data-very-low="55" data-low="72" data-high="160" data-very-high="240"`} {
+		`id="view-now"`, `id="view-days"`, `id="view-stats"`, `href="/admin"`, `id="goalNote"`, `id="eventRows"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("home lacks %s", want)
 		}
@@ -220,58 +229,123 @@ func post(h http.Handler, form url.Values, headers ...string) *httptest.Response
 	return w
 }
 
-func TestSettingsForm(t *testing.T) {
+func postAdmin(h http.Handler, form url.Values, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", "/admin", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, hdr := range headers {
+		name, value, _ := strings.Cut(hdr, ": ")
+		r.Header.Set(name, value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func rangesForm(unit, veryLow, low, target, high, veryHigh string) url.Values {
+	f := url.Values{"unit": {unit}, "veryLow": {veryLow}, "low": {low}, "high": {high}, "veryHigh": {veryHigh}}
+	if target != "" {
+		f.Set("target", target)
+	}
+	return f
+}
+
+func TestAdminPage(t *testing.T) {
 	h, data := newPage(t)
-	body := get(h, "/settings").Body.String()
-	for _, want := range []string{`name="veryLow"`, `value="54"`, `value="250"`, `name="unit"`, `method="post"`} {
+	body := get(h, "/admin").Body.String()
+	for _, want := range []string{`action="/admin"`, `name="target"`, `src="/static/admin.js"`, `id="view-profile"`, `id="view-log"`, `<p id="message" class="message" role="status"></p>`} {
 		if !strings.Contains(body, want) {
-			t.Errorf("form lacks %s", want)
+			t.Errorf("admin page lacks %s", want)
 		}
 	}
-
-	w := post(h, url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}})
-	if w.Code != 303 || w.Header().Get("Location") != "/settings?saved=1" {
+	if strings.Contains(body, "sample.js") || strings.Contains(body, `value="`) {
+		t.Error("sample data, or values filled in without an error")
+	}
+	w := postAdmin(h, rangesForm("mgdl", "55", "72", "110", "160", "240"))
+	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=1#ranges" {
 		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
 	}
-	if data.ranges != (store.Ranges{VeryLow: 55, Low: 72, High: 160, VeryHigh: 240}) || data.setBy != "alice" {
+	if data.ranges != (store.Ranges{VeryLow: 55, Low: 72, Target: 110, High: 160, VeryHigh: 240}) || data.setBy != "alice" {
 		t.Errorf("saved %+v by %q", data.ranges, data.setBy)
 	}
-	if !strings.Contains(get(h, "/settings?saved=1").Body.String(), "Saved.") {
+	if !strings.Contains(get(h, "/admin?saved=1").Body.String(), `role="status">Saved.</p>`) {
 		t.Error("no saved message")
 	}
-
-	// Entered in mmol/L, stored in mg/dL.
-	post(h, url.Values{"unit": {"mmol"}, "veryLow": {"3.0"}, "low": {"3.9"}, "high": {"10.0"}, "veryHigh": {"13.9"}})
-	if data.ranges != (store.Ranges{VeryLow: 54, Low: 70, High: 180, VeryHigh: 250}) {
-		t.Errorf("from mmol/L: %+v", data.ranges)
+	// Entered in mmol/L, stored in whole mg/dL; a missing target is 100.
+	postAdmin(h, rangesForm("mmol", "3.0", "3.9", "", "10.0", "13.9"))
+	if data.ranges != store.DefaultRanges {
+		t.Errorf("from mmol/L without a target: %+v", data.ranges)
+	}
+	if w := get(h, "/settings"); w.Code != 301 || w.Header().Get("Location") != "/admin" {
+		t.Errorf("old address: %d %v", w.Code, w.Header())
 	}
 }
 
-func TestSettingsRefusals(t *testing.T) {
+func TestAdminRefusals(t *testing.T) {
 	h, data := newPage(t)
 	before := data.ranges
 	cases := []url.Values{
-		{"unit": {"mgdl"}, "veryLow": {"70"}, "low": {"54"}, "high": {"180"}, "veryHigh": {"250"}}, // order
-		{"unit": {"mgdl"}, "veryLow": {"54"}, "low": {"70"}, "high": {"180"}, "veryHigh": {"180"}}, // equal
-		{"unit": {"mgdl"}, "veryLow": {"10"}, "low": {"70"}, "high": {"180"}, "veryHigh": {"250"}}, // too low
-		{"unit": {"mgdl"}, "veryLow": {"54"}, "low": {"70"}, "high": {"180"}, "veryHigh": {"900"}}, // too high
-		{"unit": {"mgdl"}, "veryLow": {"x"}, "low": {"70"}, "high": {"180"}, "veryHigh": {"250"}},  // not a number
-		{"unit": {"furlongs"}, "veryLow": {"54"}, "low": {"70"}, "high": {"180"}, "veryHigh": {"250"}},
+		rangesForm("mgdl", "70", "54", "100", "180", "250"), // order
+		rangesForm("mgdl", "54", "70", "60", "180", "250"),  // target below low
+		rangesForm("mgdl", "54", "70", "190", "180", "250"), // target above high
+		rangesForm("mgdl", "54", "70", "100", "180", "180"), // equal
+		rangesForm("mgdl", "10", "70", "100", "180", "250"), // too low
+		rangesForm("mgdl", "54", "70", "100", "180", "900"), // too high
+		rangesForm("mgdl", "x", "70", "100", "180", "250"),  // not a number
+		rangesForm("furlongs", "54", "70", "100", "180", "250"),
 	}
 	for _, form := range cases {
-		w := post(h, form)
-		if w.Code != 400 || !strings.Contains(w.Body.String(), `class="error"`) {
-			t.Errorf("%v: %d", form, w.Code)
+		w := postAdmin(h, form)
+		if w.Code != 400 || strings.Contains(w.Body.String(), `id="message" class="message" role="status"></p>`) {
+			t.Errorf("%v: %d (want 400 with a message)", form, w.Code)
 		}
 	}
-	// Another site's form is refused (CrossOriginProtection).
-	w := post(h, url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}},
-		"Sec-Fetch-Site: cross-site")
-	if w.Code != 403 {
+	// After an error the inputs keep what was typed.
+	body := postAdmin(h, rangesForm("mgdl", "54", "70", "60", "180", "250")).Body.String()
+	if !strings.Contains(body, `name="target" type="number" inputmode="decimal" required value="60"`) ||
+		!strings.Contains(body, "The values must rise") {
+		t.Errorf("error page: %s", body)
+	}
+	if w := postAdmin(h, rangesForm("mgdl", "55", "72", "110", "160", "240"), "Sec-Fetch-Site: cross-site"); w.Code != 403 {
 		t.Errorf("cross-site POST: %d", w.Code)
 	}
 	if data.ranges != before {
 		t.Errorf("a refused form changed the ranges: %+v", data.ranges)
+	}
+	if w := postAdmin(h, rangesForm("mgdl", "55", "72", "110", "160", "240")); w.Code != 303 {
+		t.Errorf("valid after refusals: %d", w.Code)
+	}
+}
+
+func TestRangesProfileAndLog(t *testing.T) {
+	h, data := newPage(t)
+	if got := strings.TrimSpace(get(h, "/ranges").Body.String()); got != `{"veryLow":54,"low":70,"target":100,"high":180,"veryHigh":250}` {
+		t.Errorf("/ranges %s", got)
+	}
+	if got := strings.TrimSpace(get(h, "/profile").Body.String()); got != `{"profiles":null,"active":null,"switches":[]}` {
+		t.Errorf("/profile without one: %s", got)
+	}
+	data.profile = []byte(`{"date":1,"defaultProfile":"Default","startDate":"2026-12-21T07:00:00.000Z","store":{"Default":{"dia":5}}}`)
+	data.switches = [][]byte{[]byte(`{"date":` + strconv.FormatInt(ms(2*time.Hour), 10) + `,"eventType":"Profile Switch","profile":"Default","percentage":110,"duration":0}`)}
+	body := get(h, "/profile").Body.String()
+	for _, want := range []string{`"defaultProfile":"Default"`, `"profiles":{"Default":{"dia":5}}`, `"active":{"profile":"Default","percentage":110`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/profile lacks %s: %s", want, body)
+		}
+	}
+
+	w := get(h, "/log?limit=20&before=99&kind=admin")
+	if data.logAsked != "99 20 admin" || !strings.Contains(w.Body.String(), `"more":true`) ||
+		!strings.Contains(w.Body.String(), `"before":{"name":"parent","role":"follower"}`) {
+		t.Errorf("/log asked %q: %s", data.logAsked, w.Body)
+	}
+	get(h, "/log")
+	if data.logAsked != "0 50 " {
+		t.Errorf("/log defaults: %q", data.logAsked)
+	}
+	for _, q := range []string{"limit=0", "limit=500", "before=x", "kind=other"} {
+		if w := get(h, "/log?"+q); w.Code != 400 {
+			t.Errorf("/log?%s: %d", q, w.Code)
+		}
 	}
 }
 
@@ -279,7 +353,7 @@ func TestStaticFiles(t *testing.T) {
 	h, _ := newPage(t)
 	cases := map[string]string{
 		"/static/sucrose.js":        "text/javascript; charset=utf-8",
-		"/static/settings.js":       "text/javascript; charset=utf-8",
+		"/static/admin.js":          "text/javascript; charset=utf-8",
 		"/static/uPlot.iife.min.js": "text/javascript; charset=utf-8",
 		"/static/sucrose.css":       "text/css; charset=utf-8",
 		"/static/icon.svg":          "image/svg+xml",

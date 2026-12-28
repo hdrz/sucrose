@@ -24,7 +24,7 @@ func TestFailedLoginsAreDelayed(t *testing.T) {
 	th := guard.NewThrottle(func() time.Time { return now })
 	h := guard.Middleware(app.New(app.Config{User: basicUser, Data: &fakeData{}, Guard: th}), false)
 	try := func(password, addr string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "/settings", nil)
+		r := httptest.NewRequest("GET", "/admin", nil)
 		r.RemoteAddr = addr
 		if password != "" {
 			r.SetBasicAuth("alice", password)
@@ -66,7 +66,7 @@ func TestKnownLoginsAreNeverDelayed(t *testing.T) {
 	known := func(r *http.Request) bool { _, pw, _ := r.BasicAuth(); return pw == "right-password" }
 	h := guard.Middleware(app.New(app.Config{User: basicUser, Known: known, Data: &fakeData{}, Guard: th}), false)
 	do := func(pw string) int {
-		r := httptest.NewRequest("GET", "/settings", nil)
+		r := httptest.NewRequest("GET", "/admin", nil)
 		r.SetBasicAuth("alice", pw)
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)

@@ -10,17 +10,17 @@ import (
 func TestRangesDefaultThenSetAndAudited(t *testing.T) {
 	st, path := openTemp(t)
 	r, err := st.Ranges()
-	if err != nil || r != store.DefaultRanges || r != (store.Ranges{VeryLow: 54, Low: 70, High: 180, VeryHigh: 250}) {
+	if err != nil || r != store.DefaultRanges || r != (store.Ranges{VeryLow: 54, Low: 70, Target: 100, High: 180, VeryHigh: 250}) {
 		t.Fatalf("default: %+v %v", r, err)
 	}
-	want := store.Ranges{VeryLow: 55, Low: 72, High: 160, VeryHigh: 240}
+	want := store.Ranges{VeryLow: 55, Low: 72, Target: 110, High: 160, VeryHigh: 240}
 	if err := st.SetRanges(want, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := st.Ranges(); got != want {
 		t.Errorf("after set: %+v", got)
 	}
-	st.SetRanges(store.Ranges{VeryLow: 54, Low: 70, High: 170, VeryHigh: 250}, "alice")
+	st.SetRanges(store.Ranges{VeryLow: 54, Low: 70, Target: 100, High: 170, VeryHigh: 250}, "alice")
 	rows := auditRows(t, path)
 	if len(rows) != 2 || rows[0].action != "config.ranges" || rows[0].who != "alice" || rows[0].before != "" ||
 		!strings.Contains(rows[0].after, `"high":160`) || !strings.Contains(rows[1].before, `"high":160`) {
@@ -96,5 +96,75 @@ func TestLatestDeviceStatus(t *testing.T) {
 	doc, err := st.LatestDeviceStatus()
 	if err != nil || !strings.Contains(string(doc), `"d2"`) || !strings.Contains(string(doc), `99.5`) {
 		t.Errorf("latest: %s %v", doc, err)
+	}
+}
+
+func TestRangesTarget(t *testing.T) {
+	st, path := openTemp(t)
+	if r, _ := st.Ranges(); r.Target != 100 {
+		t.Errorf("default target %d, want 100", r.Target)
+	}
+	// A setting saved before the target existed reads with 100.
+	rawDB(t, path).Exec(`INSERT INTO config (name, value) VALUES ('ranges', '{"veryLow":55,"low":72,"high":160,"veryHigh":240}')`)
+	if r, _ := st.Ranges(); r != (store.Ranges{VeryLow: 55, Low: 72, Target: 100, High: 160, VeryHigh: 240}) {
+		t.Errorf("old setting: %+v", r)
+	}
+	st.SetRanges(store.Ranges{VeryLow: 54, Low: 70, Target: 110, High: 180, VeryHigh: 250}, "alice")
+	if r, _ := st.Ranges(); r.Target != 110 {
+		t.Errorf("after set: %+v", r)
+	}
+}
+
+func TestAuditLog(t *testing.T) {
+	st, _ := openTemp(t)
+	st.SetUser("alice", "hash", "cli")
+	st.CreateDoc("treatments", newDoc(t, `{"identifier":"t1","date":1,"carbs":45}`), "phone", allow)
+	st.PatchDoc("treatments", "t1", newDoc(t, `{"carbs":50}`), "phone", allow)
+	st.SetRanges(store.DefaultRanges, "alice")
+	st.DeleteDoc("treatments", "t1", "phone", false, allow)
+
+	all, more, err := st.AuditLog(0, 10, "")
+	if err != nil || more || len(all) != 4 {
+		t.Fatalf("all: %d more %v %v", len(all), more, err)
+	}
+	if all[0].Action != "doc.delete" || all[3].Action != "user.add" || all[0].ID <= all[1].ID {
+		t.Errorf("not newest first: %+v", all)
+	}
+	if !strings.Contains(string(all[1].After), `"veryLow":54`) || all[1].Before != nil || all[1].Who != "alice" {
+		t.Errorf("config entry: %+v", all[1])
+	}
+	if !strings.Contains(string(all[2].Before), `"carbs":45`) || !strings.Contains(string(all[2].After), `"carbs":50`) {
+		t.Errorf("patch entry: %+v", all[2])
+	}
+
+	data, _, _ := st.AuditLog(0, 10, "data")
+	admin, _, _ := st.AuditLog(0, 10, "admin")
+	if len(data) != 2 || data[0].Action != "doc.delete" || len(admin) != 2 || admin[1].Action != "user.add" {
+		t.Errorf("data %d admin %d", len(data), len(admin))
+	}
+
+	page, more, _ := st.AuditLog(0, 2, "")
+	older, more2, _ := st.AuditLog(page[1].ID, 2, "")
+	if len(page) != 2 || !more || len(older) != 2 || more2 || older[0].ID >= page[1].ID {
+		t.Errorf("paging: %+v more %v / %+v more %v", page, more, older, more2)
+	}
+}
+
+func TestProfileDocuments(t *testing.T) {
+	st, _ := openTemp(t)
+	if p, err := st.LatestProfile(); p != nil || err != nil {
+		t.Errorf("none: %s %v", p, err)
+	}
+	seed(t, st, "profile", `{"identifier":"p1","date":1000,"defaultProfile":"A"}`, `{"identifier":"p2","date":2000,"defaultProfile":"B"}`)
+	seed(t, st, "treatments",
+		`{"identifier":"s1","date":1000,"eventType":"Profile Switch","profile":"A"}`,
+		`{"identifier":"s2","date":3000,"eventType":"Profile Switch","profile":"B"}`,
+		`{"identifier":"n","date":2000,"eventType":"Note"}`)
+	if p, _ := st.LatestProfile(); !strings.Contains(string(p), `"B"`) {
+		t.Errorf("latest profile %s", p)
+	}
+	sw, err := st.ProfileSwitches()
+	if err != nil || len(sw) != 2 || !strings.Contains(string(sw[0]), `"s2"`) {
+		t.Errorf("switches %s %v", sw, err)
 	}
 }

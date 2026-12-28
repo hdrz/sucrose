@@ -10,19 +10,21 @@ const getJSON = async url => { const r = await fetch(url); if (!r.ok) throw new 
 const API = window.SAMPLE || {
   range: (from, to) => getJSON(`/data?from=${Math.floor(from)}&to=${Math.ceil(to)}`),
   status: () => getJSON("/status"),
+  ranges: () => getJSON("/ranges"),   // { veryLow, low, target, high, veryHigh } in mg/dL
+  profile: () => getJSON("/profile"), // the same answer the Admin page uses; only active and switches are read here
 };
 const NONE = { glucose: [], carbs: [], bolus: [], smb: [] };
 const loadRange = async (from, to) => { const d = await API.range(from, to), out = {}; for (const k in NONE) out[k] = (d[k] || []).map(p => [+p[0], +p[1]]); return out };
 
 /* ---------- settings ---------- */
 const STALE = 10, LOOP_LATE = 15, RESERVOIR_LOW = 20, BATTERY_LOW = 20; // minutes, minutes, units, percent
-// The range limits are a server setting (/settings): the page's <body> carries
-// them as data-very-low, data-low, data-high, data-very-high, in mg/dL.
-const LIM = (() => {
-  const d = typeof document === "undefined" ? {} : document.body.dataset;
-  const mgdl = (v, dflt) => (v && Number.isFinite(+v) ? +v : dflt);
-  return { vlow: mgdl(d.veryLow, 54), low: mgdl(d.low, 70), high: mgdl(d.high, 180), vhigh: mgdl(d.veryHigh, 250) };
-})();
+const LIM = { vlow: 54, low: 70, target: 100, high: 180, vhigh: 250 };  // mg/dL, replaced by /ranges
+const CONSENSUS = [54, 70, 180, 250];
+async function loadRanges() { // an answer that is missing or out of order leaves the values as they are
+  const r = await API.ranges().catch(() => null); if (!r) return;
+  const v = [r.veryLow, r.low, r.target ?? 100, r.high, r.veryHigh].map(Number);
+  if (v.every((x, i) => x > 0 && (!i || x > v[i - 1]))) [LIM.vlow, LIM.low, LIM.target, LIM.high, LIM.vhigh] = v;
+}
 const LEVELS = ["very-low", "low", "target", "high", "very-high"];
 const NAMES = { "very-low": "Very low", low: "Low", target: "In range", high: "High", "very-high": "Very high" };
 const level = v => v < LIM.vlow ? "very-low" : v < LIM.low ? "low" : v <= LIM.high ? "target" : v <= LIM.vhigh ? "high" : "very-high";
@@ -58,7 +60,7 @@ const fig = (label, value, unit, sub, key) => el("div", {}, el("dt", {}, key && 
 const press = (id, v) => { for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === String(v)) };
 
 let C = {};
-const readColors = () => { const s = getComputedStyle(document.documentElement); for (const k of ["bg", "fg", "mute", "grid", "band", "carbs", "insulin", ...LEVELS]) C[k] = s.getPropertyValue("--" + k).trim() };
+const readColors = () => { const s = getComputedStyle(document.documentElement); for (const k of ["bg", "fg", "mute", "field", "grid", "band", "carbs", "insulin", ...LEVELS]) C[k] = s.getPropertyValue("--" + k).trim() };
 
 /* ---------- statistics ---------- */
 function stats(g) {
@@ -95,7 +97,10 @@ function rangeStroke(u) {
 }
 function paintBand(u) {
   const { ctx, bbox: b } = u, y = u.valToPos(LIM.high, "y", true);
-  ctx.save(); ctx.fillStyle = C.band; ctx.fillRect(b.left, y, b.width, u.valToPos(LIM.low, "y", true) - y); ctx.restore();
+  ctx.save(); ctx.fillStyle = C.band; ctx.fillRect(b.left, y, b.width, u.valToPos(LIM.low, "y", true) - y);
+  const t = Math.round(u.valToPos(LIM.target, "y", true)); // the target level
+  ctx.strokeStyle = C.target; ctx.globalAlpha = .9; ctx.lineWidth = 1.25 * dpr(); ctx.setLineDash([5 * dpr(), 4 * dpr()]);
+  ctx.beginPath(); ctx.moveTo(b.left, t); ctx.lineTo(b.left + b.width, t); ctx.stroke(); ctx.restore();
 }
 // Fill the area where glucose leaves the target band, so the size of a high or low can be seen at a glance.
 function paintExcursions(u) {
@@ -124,10 +129,16 @@ function xSplits(u) {
   return out;
 }
 const xText = dates => (u, v) => v.map(t => { const d = new Date(t * 1000), h = d.getHours(); return d.getMinutes() || (!h12 && (h || !dates)) ? clock(t) : h || !dates ? `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}` : dateText(d, { weekday: "short", day: "numeric" }) });
+// The limits first, then the target and round numbers wherever a label still fits.
+const yTicks = top => u => {
+  const out = [], px = v => u.valToPos(v, "y");
+  for (const v of [LIM.low, LIM.high, LIM.vhigh, LIM.target, LIM.vlow, 300, 350, 400]) if (v <= top && out.every(o => Math.abs(px(o) - px(v)) >= 13)) out.push(v);
+  return out.sort((a, b) => a - b);
+};
 const axes = (top, dates) => {
   const base = { font: `13px ${FONT}`, stroke: () => C.mute, grid: { stroke: () => C.grid, width: 1 }, ticks: { show: false } };
   return [{ ...base, size: 28, gap: 7, splits: xSplits, values: xText(dates) },
-    { ...base, scale: "y", size: 38, gap: 6, splits: () => [54, 70, 180, 250, 300, 350, 400].filter(v => v <= top), values: (u, v) => v.map(gl) }];
+    { ...base, scale: "y", size: 38, gap: 6, splits: yTicks(top), values: (u, v) => v.map(gl), grid: { ...base.grid, filter: (u, v) => v.map(x => x === LIM.target ? null : x) } }]; // the target has its own dashed line
 };
 const quiet = { stroke: "transparent", width: 0, points: { show: false } };
 const cursorDot = { size: 11, width: 2, stroke: () => C.bg, fill: u => { const v = u.data[1][u.cursor.idx]; return v == null ? "transparent" : C[level(v)] } };
@@ -232,6 +243,38 @@ function paintTreatments(u) {
   }
   ctx.restore();
 }
+// The profile in force along the top edge, as AAPS picks it: a timed switch that is still running wins,
+// otherwise the latest one without an end.
+const STRIP_TOP = 22;
+let switches = [], profileAt = 0;
+async function loadProfile() {
+  if (Date.now() - profileAt < 300000) return;
+  try {
+    const p = await API.profile(), a = p.active, list = (p.switches || []).map(s => ({ ...s }));
+    if (a && !list.some(s => s.t === a.since)) list.push({ ...a, t: a.since }); // switched on more than 30 days ago
+    switches = list.sort((x, y) => y.t - x.t); profileAt = Date.now(); chart?.redraw();
+  } catch { /* the strip stays as it was */ }
+}
+const switchAt = t => switches.find(s => s.duration > 0 && s.t <= t && s.t + s.duration * 60 > t) || switches.find(s => !(s.duration > 0) && s.t <= t);
+const switchName = s => s.profile + (+(s.percentage ?? 100) !== 100 || s.timeshift ? ` ${s.percentage ?? 100}%` : "") + (s.timeshift ? ` ${s.timeshift > 0 ? "+" : "−"}${Math.abs(s.timeshift)} h` : "");
+function paintProfile(u) {
+  const { ctx, bbox: b } = u, r = dpr(), { min, max } = u.scales.x, end = Math.min(max, nowSec());
+  const cuts = [min, ...switches.flatMap(s => s.duration > 0 ? [s.t, s.t + s.duration * 60] : [s.t]).filter(t => t > min && t < end).sort((x, y) => x - y), end], parts = [];
+  for (let i = 0; i < cuts.length - 1; i++) {
+    const s = switchAt(cuts[i]), last = parts[parts.length - 1]; if (!s || cuts[i + 1] <= cuts[i]) continue;
+    if (last && last.to === cuts[i] && switchName(last.s) === switchName(s)) last.to = cuts[i + 1]; else parts.push({ s, from: cuts[i], to: cuts[i + 1] });
+  }
+  const top = b.top - (STRIP_TOP + 2) * r, h = 18 * r;
+  ctx.save(); ctx.font = `600 ${12 * r}px ${FONT}`; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+  for (const { s, from, to } of parts) {
+    const x0 = u.valToPos(from, "x", true), w = Math.max(r, u.valToPos(to, "x", true) - x0 - (to < end ? 2 * r : 0)), name = switchName(s), p = `${s.percentage ?? 100}%`;
+    ctx.fillStyle = +(s.percentage ?? 100) !== 100 || s.timeshift ? C.grid : C.field;
+    ctx.beginPath(); ctx.roundRect(x0, top, w, h, 4 * r); ctx.fill();
+    const text = [name, p].find(t => ctx.measureText(t).width + 10 * r <= w);
+    if (text) { ctx.fillStyle = C.fg; ctx.fillText(text, x0 + 6 * r, top + h / 2 + .5 * r) }
+  }
+  ctx.restore();
+}
 function paintExtremes(u) { // number on the highest and lowest reading in view
   const st = stats(shown.glucose); if (!st || panning) return;
   const { ctx, bbox: b } = u, r = dpr();
@@ -257,7 +300,7 @@ function drawReadout(u) {
   const t = u.posToVal(u.cursor.left, "x"), g = nearest(data.glucose, t, 480), reach = Math.max(300, (win.to - win.from) / u.over.clientWidth * 7);
   const parts = LANES.map(L => { const near = data[L.key].filter(p => Math.abs(p[0] - t) <= reach); return near.length ? `${L.name} ${L.fmt(sum(near))} ${L.unit}` + (near.length > 1 ? ` (${near.length})` : "") : null }).filter(Boolean);
   const when = g ? g[0] : t;
-  out.replaceChildren(g ? `${gl(g[1])} ${unitName()}` : "No reading", el("span", {}, (hours > 24 ? dateText(new Date(when * 1000), { weekday: "short" }) + " " : "") + clock(when)), ...parts.map(p => el("span", {}, p)));
+  out.replaceChildren(g ? `${gl(g[1])} ${unitName()}` : "No reading", el("span", {}, (hours > 24 ? dateText(new Date(when * 1000), { weekday: "short" }) + " " : "") + clock(when)), ...parts.map(p => el("span", {}, p)), switchAt(t) ? el("span", {}, switchName(switchAt(t))) : "");
 }
 function drawChart() {
   const box = $("chart"), width = box.clientWidth; if (!width) return;
@@ -266,11 +309,11 @@ function drawChart() {
   chart?.destroy(); box.replaceChildren();
   const series = toSeries(data.glucose); if (!series[0].length) { series[0].push(win.from); series[1].push(null) }
   const u = chart = new uPlot({
-    width, height: glH + STRIP + 36, padding: [8, 14, 0, 0], legend: { show: false },
+    width, height: glH + STRIP + STRIP_TOP + 36, padding: [8 + STRIP_TOP, 14, 0, 0], legend: { show: false },
     cursor: { y: false, points: cursorDot, drag: { x: false, y: false, setScale: false } },
     scales: { x: { time: false, range: () => [win.from, win.to] }, y: { range: () => [bottom - (top - bottom) * STRIP / glH, top] } },
     axes: axes(top, true), series: [{}, { stroke: rangeStroke, width: 2.5, points: { show: false } }],
-    hooks: { drawClear: [paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintExtremes], setCursor: [drawReadout] },
+    hooks: { drawClear: [paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintProfile, paintExtremes], setCursor: [drawReadout] },
   }, series, box);
   arrowKeys(box, u); dragToPan(box, u);
   if (at != null) setX(u, at); else drawReadout(u);
@@ -392,9 +435,12 @@ function drawStats() {
     ["very-high", `above ${gl(LIM.vhigh)}`, s["very-high"] < 5, "under 5%"], ["high", `${gl(LIM.high + one)}–${gl(LIM.vhigh)}`, s.high + s["very-high"] < 25, "under 25%, all highs"],
     ["target", `${gl(LIM.low)}–${gl(LIM.high)}`, s.target > 70, "over 70%"],
     ["low", `${gl(LIM.vlow)}–${gl(LIM.low - one)}`, s.low + s["very-low"] < 4, "under 4%, all lows"], ["very-low", `below ${gl(LIM.vlow)}`, s["very-low"] < 1, "under 1%"]];
+  // The goals belong to the consensus ranges, so they say nothing about ranges you changed.
+  const own = [LIM.vlow, LIM.low, LIM.high, LIM.vhigh].some((v, i) => Math.abs(v - CONSENSUS[i]) > .6);
+  $("goalNote").textContent = own ? "Your ranges differ from the consensus ones, so the consensus goals are left out." : "Goals are the international consensus targets for most adults with type 1 or type 2 diabetes. Yours may differ.";
   const num = (...k) => el("td", { className: "num" }, ...k), sub = t => el("div", { className: "sub" }, t);
   $("rangeRows").replaceChildren(...rows.map(([k, span, met, goal]) => el("tr", { className: k === "target" ? "main" : "" }, el("td", {}, el("i", { className: "key " + k }), NAMES[k], sub(span)),
-    num(s[k] > 0 && s[k] < 10 ? s[k].toFixed(1) + "%" : pct(s[k])), num(dur(s[k] * 14.4)), num(met ? "Met" : "Not met", sub(goal)))));
+    num(s[k] > 0 && s[k] < 10 ? s[k].toFixed(1) + "%" : pct(s[k])), num(dur(s[k] * 14.4)), own ? num("–") : num(met ? "Met" : "Not met", sub(goal)))));
 
   const ap = h => h % 24 < 12 ? "am" : "pm", span = (a, b) => h12 ? `${a % 12 || 12}${ap(a) === ap(b) ? "" : ap(a)}–${b % 12 || 12}${ap(b)}` : `${a}–${b}`;
   // Events: at least 15 minutes beyond a limit (international consensus).
@@ -483,7 +529,7 @@ function route() {
   for (const a of document.querySelectorAll("[data-nav]")) a.dataset.nav === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
   if (view === "days") return showDays();
   if (view === "stats") return showStats();
-  loadNow();
+  loadNow(); loadProfile();
   const d = m && new Date(+m[1], m[2] - 1, +m[3]);
   if (d && d < midnight()) showDate(d); else { hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12); goNow() }
 }
@@ -503,10 +549,10 @@ $("more").addEventListener("click", () => { daysShown += 12; showDays() });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw() });
 let lastW = innerWidth, timer;
 addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
-addEventListener("hashchange", () => { scrollTo(0, 0); route() });
-const tick = () => { if (view !== "now" || document.hidden) return; loadNow(); if (live && !panning) loadChart() };
+addEventListener("hashchange", () => { scrollTo(0, 0); loadRanges().then(route) });
+const tick = () => { if (view !== "now" || document.hidden) return; loadNow(); loadProfile(); if (live && !panning) loadChart() };
 setInterval(tick, 30000); document.addEventListener("visibilitychange", tick); // fresh as soon as the phone is unlocked
 
 $("sampleNote").hidden = !window.SAMPLE;
-press("units", units); readColors(); route();
+press("units", units); readColors(); loadRanges().then(route);
 })();

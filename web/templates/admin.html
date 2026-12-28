@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Admin – sucrose</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/sucrose.css">
+<script src="/static/uPlot.iife.min.js" defer></script>
+<script src="/static/admin.js" defer></script>
+</head>
+<body>
+
+<div class="wrap top">
+  <b>sucrose</b>
+  <nav aria-label="Views">
+    <a href="/#now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c4 0 4-8 8-8s4 11 10 7"/></svg>Now</a>
+    <a href="/#days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Days</a>
+    <a href="/#stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Statistics</a>
+    <a href="/admin" aria-current="page"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>Admin</a>
+  </nav>
+</div>
+
+<div class="wrap title">
+  <h1>Admin</h1>
+  <div class="seg" id="tabs" role="group" aria-label="Sections"><button data-v="ranges">Ranges</button><button data-v="profile">Profile</button><button data-v="log">Log</button></div>
+</div>
+
+<main class="wrap" id="view-ranges">
+  <form method="post" action="/admin" id="rangeForm" class="form">
+    <p class="note">These limits colour every graph and decide what counts as in range.</p>
+    <!-- The server writes its error or "Saved." into this paragraph. -->
+    <p id="message" class="message" role="status">{{.Message}}</p>
+    <div class="tir big scale" id="scale" aria-hidden="true"></div>
+    <label><span><i class="key very-high"></i>Very high, above</span><input name="veryHigh" type="number" inputmode="decimal" required{{with .Values}} value="{{index . "veryHigh"}}"{{end}}><span class="unit"></span><small></small></label>
+    <label><span><i class="key high"></i>High, above</span><input name="high" type="number" inputmode="decimal" required{{with .Values}} value="{{index . "high"}}"{{end}}><span class="unit"></span><small></small></label>
+    <label><span><i class="key line"></i>Target level</span><input name="target" type="number" inputmode="decimal" required{{with .Values}} value="{{index . "target"}}"{{end}}><span class="unit"></span><small></small></label>
+    <label><span><i class="key low"></i>Low, below</span><input name="low" type="number" inputmode="decimal" required{{with .Values}} value="{{index . "low"}}"{{end}}><span class="unit"></span><small></small></label>
+    <label><span><i class="key very-low"></i>Very low, below</span><input name="veryLow" type="number" inputmode="decimal" required{{with .Values}} value="{{index . "veryLow"}}"{{end}}><span class="unit"></span><small></small></label>
+    <input type="hidden" name="unit">
+    <div class="step"><button class="btn main" type="submit">Save ranges</button><button class="btn" type="button" id="defaults">Use defaults</button></div>
+    <p class="note">The four limits default to the 2019 international consensus. The target level is only the dashed line on the graphs. It doesn't change your targets in AAPS.</p>
+  </form>
+</main>
+
+<main class="wrap" id="view-profile" hidden>
+  <p class="note" id="profileNote"></p>
+  <div id="profileBody" hidden>
+    <section id="activeBox">
+      <div class="active"><strong id="activeName"></strong><span id="activePct"></span></div>
+      <p class="note" id="activeSince"></p>
+      <p id="activeEffect"></p>
+      <p class="notice" id="edited" hidden>The stored profile was edited after this one was switched on. AAPS keeps using the values below until the profile is activated again.</p>
+    </section>
+    <div class="block">
+      <div class="head"><h2 id="schedTitle"></h2><div class="seg" id="which" role="group" aria-label="Profile"></div></div>
+      <dl class="figs pairs" id="profileFigs"></dl>
+      <div class="two scheds" id="scheds"></div>
+      <p class="note" id="tz"></p>
+    </div>
+    <section class="block">
+      <h2>Recent profile switches</h2>
+      <p class="note" id="switchNote">The last 30 days, newest first.</p>
+      <table><thead><tr><th>Started</th><th>Profile</th><th class="num">Percent</th><th class="num">Shift</th><th class="num">For</th></tr></thead><tbody id="switchRows"></tbody></table>
+    </section>
+  </div>
+</main>
+
+<main class="wrap" id="view-log" hidden>
+  <div class="head">
+    <p class="note">Every change to data or settings, newest first. New readings and treatments are not listed.</p>
+    <div class="seg" id="kind" role="group" aria-label="Show"><button data-v="">All</button><button data-v="data">Data</button><button data-v="admin">System</button></div>
+  </div>
+  <div id="logList"></div>
+  <p class="note" id="logNote" role="status"></p>
+  <button class="btn more" id="older" hidden>Show older</button>
+</main>
+
+<footer class="wrap"><span id="sampleNote" hidden>You are looking at simulated sample data. </span>Profiles are read only here. Change them in AAPS.
+<p class="foot"><span class="sub">logged in as {{.User}}</span></p></footer>
+</body>
+</html>

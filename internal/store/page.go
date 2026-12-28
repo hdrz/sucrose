@@ -10,16 +10,21 @@ import (
 )
 
 // Ranges are the glucose range limits in mg/dL: below VeryLow is very low,
-// below Low is low, above High is high, above VeryHigh is very high.
+// below Low is low, above High is high, above VeryHigh is very high. Target is
+// only the dashed line on the graphs (not AAPS's targets).
 type Ranges struct {
 	VeryLow  int `json:"veryLow"`
 	Low      int `json:"low"`
+	Target   int `json:"target"`
 	High     int `json:"high"`
 	VeryHigh int `json:"veryHigh"`
 }
 
+// DefaultTarget is the target line when none is set.
+const DefaultTarget = 100
+
 // DefaultRanges are the 2019 international consensus limits.
-var DefaultRanges = Ranges{VeryLow: 54, Low: 70, High: 180, VeryHigh: 250}
+var DefaultRanges = Ranges{VeryLow: 54, Low: 70, Target: DefaultTarget, High: 180, VeryHigh: 250}
 
 // Ranges returns the range setting, or DefaultRanges when none is set.
 func (s *Store) Ranges() (Ranges, error) {
@@ -33,6 +38,9 @@ func (s *Store) Ranges() (Ranges, error) {
 	}
 	var r Ranges
 	err = json.Unmarshal([]byte(value), &r)
+	if r.Target == 0 { // saved before the target existed
+		r.Target = DefaultTarget
+	}
 	return r, err
 }
 
@@ -145,4 +153,74 @@ func (s *Store) LatestDeviceStatus() ([]byte, error) {
 		return nil, nil
 	}
 	return []byte(doc), err
+}
+
+// AuditEntry is one row of the audit log.
+type AuditEntry struct {
+	ID         int64           `json:"id"`
+	At         int64           `json:"at"` // epoch ms
+	Who        string          `json:"who"`
+	Action     string          `json:"action"`
+	Collection string          `json:"collection"`
+	Identifier string          `json:"identifier"`
+	Before     json.RawMessage `json:"before"` // the JSON as stored; null for a create
+	After      json.RawMessage `json:"after"`  // null for a delete
+}
+
+// AuditLog returns up to limit entries older than id before (0: the newest),
+// newest first, and whether there are more. kind "data" keeps changes to
+// documents (doc.*), "admin" everything else, "" all.
+func (s *Store) AuditLog(before int64, limit int, kind string) ([]AuditEntry, bool, error) {
+	query := `SELECT id, at, who, action, collection, identifier, before_json, after_json
+		FROM audit_log WHERE (? = 0 OR id < ?)`
+	switch kind {
+	case "data":
+		query += " AND action LIKE 'doc.%'"
+	case "admin":
+		query += " AND action NOT LIKE 'doc.%'"
+	}
+	query += " ORDER BY id DESC LIMIT ?"
+	rows, err := s.db.Query(query, before, before, limit+1) // one more tells whether there are more
+	if err != nil {
+		return nil, false, err
+	}
+	defer rows.Close()
+	out := []AuditEntry{}
+	for rows.Next() {
+		var e AuditEntry
+		var b, a sql.NullString // NULL when there is no before or after
+		if err := rows.Scan(&e.ID, &e.At, &e.Who, &e.Action, &e.Collection, &e.Identifier, &b, &a); err != nil {
+			return nil, false, err
+		}
+		if b.Valid {
+			e.Before = json.RawMessage(b.String)
+		}
+		if a.Valid {
+			e.After = json.RawMessage(a.String)
+		}
+		out = append(out, e)
+	}
+	more := len(out) > limit
+	if more {
+		out = out[:limit]
+	}
+	return out, more, rows.Err()
+}
+
+// LatestProfile returns the newest valid profile document, or nil.
+func (s *Store) LatestProfile() ([]byte, error) {
+	docs, err := s.SearchDocs("profile", Search{Sort: "date", Desc: true, Limit: 1})
+	if err != nil || len(docs) == 0 {
+		return nil, err
+	}
+	return docs[0], nil
+}
+
+// ProfileSwitches returns the valid Profile Switch treatments, newest first
+// (at most 1000: years of switches).
+func (s *Store) ProfileSwitches() ([][]byte, error) {
+	return s.SearchDocs("treatments", Search{
+		Filters: []Filter{{Field: "eventType", Op: "eq", Value: "Profile Switch"}},
+		Sort:    "date", Desc: true, Limit: 1000,
+	})
 }
