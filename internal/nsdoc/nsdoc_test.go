@@ -175,3 +175,29 @@ func TestCheckReplaceDateFromFallbackField(t *testing.T) {
 		t.Errorf("other instant: %q", got)
 	}
 }
+
+func TestCheckPatch(t *testing.T) {
+	stored := `{"identifier":"x","date":1766577600000,"utcOffset":0,"app":"AAPS","device":"phone","eventType":"Meal Bolus","carbs":45}`
+	cases := []struct {
+		name, stored, patch string
+		status              int
+		want                string
+	}{
+		{"new value", stored, `{"carbs":50}`, 0, ""},
+		{"what AAPS sends", stored, `{"identifier":"x","app":"AAPS","device":"phone","eventType":"Meal Bolus","carbs":50,"isValid":true}`, 0, ""},
+		{"other identifier", stored, `{"identifier":"y","carbs":50}`, 400, "Field identifier cannot be modified by the client"},
+		{"changed eventType", stored, `{"eventType":"Note"}`, 400, "Field eventType cannot be modified by the client"},
+		{"isValid false", stored, `{"isValid":false}`, 400, "Field isValid cannot be modified by the client"},
+		{"bad app", `{"identifier":"x","date":1766577600000,"utcOffset":0}`, `{"app":" "}`, 400, "Bad or missing app field"},
+		// date and utcOffset are immutable, so a stored doc without them refuses any value first
+		{"date added", `{"identifier":"x"}`, `{"date":1766577600000}`, 400, "Field date cannot be modified by the client"},
+		{"same date", stored, `{"date":1766577600000,"utcOffset":0}`, 0, ""},
+		{"read-only", `{"identifier":"x","isReadOnly":true}`, `{"carbs":1}`, 422, "Trying to modify read-only document"},
+	}
+	for _, c := range cases {
+		status, got := message(t, nsdoc.CheckPatch(doc(t, c.patch), doc(t, c.stored), "created_at"))
+		if status != c.status || got != c.want {
+			t.Errorf("%s: CheckPatch = %d %q, want %d %q", c.name, status, got, c.status, c.want)
+		}
+	}
+}

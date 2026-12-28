@@ -234,15 +234,20 @@ func blank(v any) bool {
 	return !ok || strings.TrimSpace(s) == ""
 }
 
-// validateCommon checks date, utcOffset and app.
-func validateCommon(doc map[string]any) error {
-	if date, ok := number(doc["date"]); !ok || date <= MinTimestamp {
+// validateCommon checks date, utcOffset and app. When patching, only the
+// fields present in doc are checked.
+func validateCommon(doc map[string]any, patching bool) error {
+	check := func(field string) bool { // checked unless patching without the field
+		_, has := doc[field]
+		return !patching || has
+	}
+	if date, ok := number(doc["date"]); check("date") && (!ok || date <= MinTimestamp) {
 		return badRequest("Bad or missing date field")
 	}
-	if off, ok := number(doc["utcOffset"]); !ok || off < -1440 || off > 1440 {
+	if off, ok := number(doc["utcOffset"]); check("utcOffset") && (!ok || off < -1440 || off > 1440) {
 		return badRequest("Bad or missing utcOffset field")
 	}
-	if blank(doc["app"]) {
+	if check("app") && blank(doc["app"]) {
 		return badRequest("Bad or missing app field")
 	}
 	return nil
@@ -254,12 +259,11 @@ func ValidateCreate(doc map[string]any) error {
 	if blank(doc["identifier"]) {
 		return badRequest("Bad or missing identifier field")
 	}
-	return validateCommon(doc)
+	return validateCommon(doc, false)
 }
 
-// immutable are the fields a replacement may not change (identifier is
-// checked by the caller: a deduplicating POST finds the doc by it).
-var immutable = []string{"date", "utcOffset", "eventType", "device", "app",
+// immutable are the fields an update may not change.
+var immutable = []string{"identifier", "date", "utcOffset", "eventType", "device", "app",
 	"srvCreated", "subject", "srvModified", "modifiedBy", "isValid"}
 
 // strictEqual is JavaScript's ===: numbers by value, strings and booleans by
@@ -305,12 +309,23 @@ func sameAsStored(field string, value any, stored map[string]any, fallbackDateFi
 	return false
 }
 
-// CheckReplace checks doc before it replaces stored: read-only docs cannot be
-// replaced (422), immutable fields must keep their values (400), and doc must
-// be valid. A deleted stored doc may be replaced by anything valid.
-// fallbackDateField is the collection's date field when a doc has no date
-// ("created_at" for treatments, "date" for entries, "" for settings).
+// CheckReplace checks doc before it replaces stored (PUT, or a POST with a
+// stored identifier): read-only docs cannot be changed (422), immutable fields
+// must keep their values (400), and doc must be valid. A deleted stored doc may
+// be replaced by anything valid. fallbackDateField is the collection's date
+// field when a doc has no date ("created_at" for treatments, "date" for
+// entries, "" for settings).
 func CheckReplace(doc, stored map[string]any, fallbackDateField string) error {
+	return checkUpdate(doc, stored, fallbackDateField, false)
+}
+
+// CheckPatch checks the fields of a PATCH against stored, as CheckReplace, but
+// validates only the fields the patch sets.
+func CheckPatch(patch, stored map[string]any, fallbackDateField string) error {
+	return checkUpdate(patch, stored, fallbackDateField, true)
+}
+
+func checkUpdate(doc, stored map[string]any, fallbackDateField string, patching bool) error {
 	if stored["isReadOnly"] == true || stored["readOnly"] == true || stored["readonly"] == true {
 		return &Error{Status: 422, Message: "Trying to modify read-only document"}
 	}
@@ -322,5 +337,5 @@ func CheckReplace(doc, stored map[string]any, fallbackDateField string) error {
 			}
 		}
 	}
-	return validateCommon(doc)
+	return validateCommon(doc, patching)
 }
