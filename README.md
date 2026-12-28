@@ -60,7 +60,7 @@ it can only read, and you can replace or remove it on its own.
 
 ```
 sucrose subject add -db FILE parent_xdrip follower
-# in xDrip+: Nightscout Follow URL = https://parent_xdri-0123456789abcdef@sucrose.example.org/
+# in xDrip+: Nightscout Follow URL = https://parent_xdr-0123456789abcdef@sucrose.example.org/
 ```
 
 xDrip+ also works with a v1 secret, like Nightscout's API_SECRET (but it can only read
