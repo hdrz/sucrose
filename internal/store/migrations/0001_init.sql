@@ -36,6 +36,7 @@ CREATE TABLE users (
 CREATE TABLE subjects (
   name       TEXT PRIMARY KEY,
   token_hash TEXT NOT NULL UNIQUE,           -- SHA-256 hex of the access token <name>-<16 hex>
+  token_sha1 TEXT NOT NULL UNIQUE,           -- SHA-1 hex of the same token: xDrip+ sends it as api-secret
   roles      TEXT NOT NULL                   -- role name: uploader or follower
 );
 

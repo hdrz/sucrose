@@ -1,11 +1,14 @@
 package main_test
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"encoding/json"
 	"net/http"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // addSubject runs "sucrose subject add" and returns the access token it prints
@@ -287,5 +290,61 @@ func TestFollowerSeesEditsAndDeletesInHistory(t *testing.T) {
 	}
 	if code, _ := apiSend(t, "DELETE", base+"/treatments/t1", parentJWT, ""); code != 403 {
 		t.Errorf("follower delete: %d", code)
+	}
+}
+
+// v1Get sends a v1 GET with an api-secret header and decodes the list.
+func v1Get(t *testing.T, url, apiSecret string) (int, []map[string]any) {
+	t.Helper()
+	req, _ := http.NewRequest("GET", url, nil)
+	if apiSecret != "" {
+		req.Header.Set("api-secret", apiSecret)
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	var list []map[string]any
+	json.NewDecoder(resp.Body).Decode(&list)
+	return resp.StatusCode, list
+}
+
+func sha1Hex(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+func TestXDripFollowsWithATokenOrTheSecret(t *testing.T) {
+	db := tempDB(t)
+	phone := addSubject(t, db, "phone", "uploader")
+	parent := addSubject(t, db, "parent", "follower")
+	if code, _, stderr := runWithInput(t, "Ch0c0late&Sugar\n", "set-secret", "-db", db); code != 0 {
+		t.Fatalf("set-secret: %d %s", code, stderr)
+	}
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
+	base := "http://" + s.addr
+	phoneJWT, _ := requestJWT(t, base, phone)
+
+	date := strconv.FormatInt(time.Now().Add(-5*time.Minute).UnixMilli(), 10)
+	if code, body := apiSend(t, "POST", base+"/api/v3/entries", phoneJWT,
+		`{"date":`+date+`,"utcOffset":60,"app":"AAPS","device":"AndroidAPS-DexcomG6","type":"sgv","sgv":123,"direction":"Flat"}`); code != 201 {
+		t.Fatalf("upload: %d %v", code, body)
+	}
+
+	// xDrip+ sends the SHA-1 of what is before the @ in its URL: a token or the secret.
+	since := strconv.FormatInt(time.Now().Add(-time.Hour).UnixMilli(), 10)
+	for name, secret := range map[string]string{"follower token": parent, "v1 secret": "Ch0c0late&Sugar"} {
+		code, list := v1Get(t, base+"/api/v1/entries.json?count=2880&find[date][$gt]="+since+"&rr=1", sha1Hex(secret))
+		if code != 200 || len(list) != 1 || list[0]["sgv"] != float64(123) || list[0]["_id"] == nil {
+			t.Errorf("%s: %d %v", name, code, list)
+		}
+	}
+	if code, _ := v1Get(t, base+"/api/v1/entries.json", ""); code != 401 {
+		t.Errorf("no api-secret: %d", code)
+	}
+	runWithInput(t, "", "clear-secret", "-db", db)
+	if code, _ := v1Get(t, base+"/api/v1/entries.json", sha1Hex("Ch0c0late&Sugar")); code != 401 {
+		t.Errorf("after clear-secret: %d", code)
 	}
 }

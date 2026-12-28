@@ -31,6 +31,14 @@ type Config struct {
 	// error wrapping store.ErrNotFound when there is none.
 	Subject func(tokenHash string) (store.Subject, error)
 
+	// SubjectBySHA1 returns the subject whose access token has this SHA-1 hex
+	// (the api-secret header of API v1), or an error wrapping store.ErrNotFound.
+	SubjectBySHA1 func(sha1Hex string) (store.Subject, error)
+
+	// V1Secret returns the SHA-1 hex of the v1 API secret, and false when none
+	// is set.
+	V1Secret func() (string, bool, error)
+
 	// Docs stores and reads the documents.
 	Docs Docs
 
@@ -62,6 +70,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /api/v3/version", a.version)
 	mux.HandleFunc("GET /api/v3/status", a.status)
 	// The fixed paths above win over these patterns: the most specific one matches.
+	mux.HandleFunc("GET /api/v1/{collection}", a.v1Read)
 	mux.HandleFunc("GET /api/v3/lastModified", a.lastModified)
 	mux.HandleFunc("GET /api/v3/{collection}", a.search)
 	mux.HandleFunc("GET /api/v3/{collection}/history", a.history)
