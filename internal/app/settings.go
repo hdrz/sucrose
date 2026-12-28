@@ -22,6 +22,7 @@ const (
 )
 
 type settingsView struct {
+	User   string
 	Ranges store.Ranges
 	Saved  bool
 	Error  string
@@ -33,7 +34,7 @@ func (p *pages) settings(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	render(w, http.StatusOK, "settings.html", settingsView{Ranges: ranges, Saved: r.URL.Query().Get("saved") == "1"})
+	render(w, http.StatusOK, "settings.html", settingsView{User: p.User(r), Ranges: ranges, Saved: r.URL.Query().Get("saved") == "1"})
 }
 
 // saveSettings takes the form: four limits in the unit named by "unit"
@@ -43,7 +44,7 @@ func (p *pages) saveSettings(w http.ResponseWriter, r *http.Request) {
 	ranges, err := parseRanges(r)
 	if err != nil {
 		current, _ := p.Data.Ranges()
-		render(w, http.StatusBadRequest, "settings.html", settingsView{Ranges: current, Error: err.Error()})
+		render(w, http.StatusBadRequest, "settings.html", settingsView{User: p.User(r), Ranges: current, Error: err.Error()})
 		return
 	}
 	if err := p.Data.SetRanges(ranges, p.User(r)); err != nil {

@@ -1,171 +1,154 @@
 package app
 
-// GET /data: what the daily view draws, as compact arrays (docs/design.md,
-// "Web page").
+// GET /data and GET /status: what the page draws (docs/design.md, "Web page").
+// The format is the one the page design asks for: lists of [time, value]
+// pairs, times in Unix seconds.
 
 import (
+	"compress/gzip"
 	"encoding/json"
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
-
-	"sucrose/internal/store"
 )
 
-// allowedHours are the time ranges the page offers.
-var allowedHours = map[int]bool{3: true, 6: true, 12: true, 24: true, 48: true, 168: true}
+// maxSpan is the longest time span one /data request may ask for. The 90-day
+// statistics compare with the 90 days before, so they ask for 180 days.
+const maxSpan = 400 * 24 * time.Hour
 
-// maxDeltaGap: the change since the last reading is shown only when the two
-// readings are at most this far apart.
-const maxDeltaGap = 15 * time.Minute
+// point is one [time, value] pair: Unix seconds and a number.
+type point [2]float64
 
-// series are times (epoch seconds, as uPlot wants them) and values.
-type glucoseSeries struct {
-	T []float64 `json:"t"`
-	V []float64 `json:"v"`
-}
-
-type carbSeries struct {
-	T []float64 `json:"t"`
-	G []float64 `json:"g"`
-}
-
-type bolusSeries struct {
-	T   []float64 `json:"t"`
-	U   []float64 `json:"u"`
-	SMB []bool    `json:"smb"`
-}
-
-type current struct {
-	T         int64    `json:"t"` // epoch ms
-	V         float64  `json:"v"` // mg/dL
-	Direction string   `json:"direction"`
-	Delta     *float64 `json:"delta"` // mg/dL since the reading before; null after a gap
-}
-
-// status is the summary of the latest device status; a field is null when the
-// document does not have it.
-type status struct {
-	IOB          *float64 `json:"iob"`
-	COB          *float64 `json:"cob"`
-	LoopAt       int64    `json:"loopAt"` // epoch ms of the last loop, 0 when unknown
-	Reservoir    *float64 `json:"reservoir"`
-	PumpBattery  *float64 `json:"pumpBattery"`
-	PhoneBattery *float64 `json:"phoneBattery"`
-}
-
-type pageData struct {
-	Now     int64         `json:"now"`
-	From    int64         `json:"from"`
-	To      int64         `json:"to"`
-	Glucose glucoseSeries `json:"glucose"`
-	Carbs   carbSeries    `json:"carbs"`
-	Bolus   bolusSeries   `json:"bolus"`
-	Current *current      `json:"current"`
-	Status  *status       `json:"status"`
-	Ranges  store.Ranges  `json:"ranges"`
+type rangeData struct {
+	Glucose []point `json:"glucose"` // mg/dL
+	Carbs   []point `json:"carbs"`   // g
+	Bolus   []point `json:"bolus"`   // U, without SMBs
+	SMB     []point `json:"smb"`     // U
 }
 
 func seconds(ms int64) float64 { return float64(ms) / 1000 }
 
-func (p *pages) data(w http.ResponseWriter, r *http.Request) {
-	hours := 6
-	if s := r.URL.Query().Get("hours"); s != "" {
-		n, err := strconv.Atoi(s)
-		if err != nil || !allowedHours[n] {
-			http.Error(w, "hours must be 3, 6, 12, 24, 48 or 168", http.StatusBadRequest)
-			return
-		}
-		hours = n
+// parseSeconds reads a Unix time in seconds (fractions allowed) as epoch ms.
+func parseSeconds(s string) (int64, bool) {
+	f, err := strconv.ParseFloat(s, 64)
+	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f > 1e11 {
+		return 0, false
 	}
-	now := p.Now()
-	d := pageData{
-		Now: now.UnixMilli(), From: now.Add(-time.Duration(hours) * time.Hour).UnixMilli(), To: now.UnixMilli(),
-		// Empty, not null, when there is nothing: the page can loop over them.
-		Glucose: glucoseSeries{T: []float64{}, V: []float64{}},
-		Carbs:   carbSeries{T: []float64{}, G: []float64{}},
-		Bolus:   bolusSeries{T: []float64{}, U: []float64{}, SMB: []bool{}},
-	}
+	return int64(math.Round(f * 1000)), true
+}
 
-	readings, err := p.Data.Glucose(d.From, d.To)
+// data: GET /data?from=<s>&to=<s>, from inclusive, to exclusive, every list
+// sorted by time.
+func (p *pages) data(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	from, ok1 := parseSeconds(q.Get("from"))
+	to, ok2 := parseSeconds(q.Get("to"))
+	if !ok1 || !ok2 || to <= from || time.Duration(to-from)*time.Millisecond > maxSpan {
+		http.Error(w, "from and to must be Unix seconds, from before to, at most 400 days apart", http.StatusBadRequest)
+		return
+	}
+	last := to - 1 // the store's ranges include both ends; to is excluded here
+
+	// Empty lists, not null, when there is nothing: the page can loop over them.
+	d := rangeData{Glucose: []point{}, Carbs: []point{}, Bolus: []point{}, SMB: []point{}}
+	readings, err := p.Data.Glucose(from, last)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	for _, rd := range readings {
-		d.Glucose.T = append(d.Glucose.T, seconds(rd.Date))
-		d.Glucose.V = append(d.Glucose.V, rd.SGV)
+		d.Glucose = append(d.Glucose, point{seconds(rd.Date), rd.SGV})
 	}
-
-	treatments, err := p.Data.Treatments(d.From, d.To)
+	treatments, err := p.Data.Treatments(from, last)
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	for _, t := range treatments {
 		if t.Carbs > 0 {
-			d.Carbs.T = append(d.Carbs.T, seconds(t.Date))
-			d.Carbs.G = append(d.Carbs.G, t.Carbs)
+			d.Carbs = append(d.Carbs, point{seconds(t.Date), t.Carbs})
 		}
-		if t.Insulin > 0 {
-			d.Bolus.T = append(d.Bolus.T, seconds(t.Date))
-			d.Bolus.U = append(d.Bolus.U, t.Insulin)
-			d.Bolus.SMB = append(d.Bolus.SMB, t.SMB)
+		switch {
+		case t.Insulin > 0 && t.SMB:
+			d.SMB = append(d.SMB, point{seconds(t.Date), t.Insulin})
+		case t.Insulin > 0:
+			d.Bolus = append(d.Bolus, point{seconds(t.Date), t.Insulin})
 		}
 	}
+	writeJSON(w, r, d)
+}
 
-	latest, err := p.Data.LatestGlucose(2)
-	if err != nil {
-		internalError(w, err)
-		return
-	}
-	if len(latest) > 0 {
-		c := &current{T: latest[0].Date, V: latest[0].SGV, Direction: latest[0].Direction}
-		if len(latest) == 2 && time.Duration(latest[0].Date-latest[1].Date)*time.Millisecond <= maxDeltaGap {
-			delta := latest[0].SGV - latest[1].SGV
-			c.Delta = &delta
-		}
-		d.Current = c
-	}
+// status is the loop's state, from the newest device status and reading.
+// Fields the documents do not have are left out; the page shows a dash.
+type status struct {
+	IOB          *float64 `json:"iob,omitempty"`
+	COB          *float64 `json:"cob,omitempty"`
+	Loop         *float64 `json:"loop,omitempty"` // Unix seconds of the last loop
+	Reservoir    *float64 `json:"reservoir,omitempty"`
+	PumpBattery  *float64 `json:"pumpBattery,omitempty"`
+	PhoneBattery *float64 `json:"phoneBattery,omitempty"`
+	Trend        string   `json:"trend,omitempty"` // the newest reading's direction, e.g. "Flat"
+}
 
+// statusAnswer: GET /status.
+func (p *pages) statusAnswer(w http.ResponseWriter, r *http.Request) {
+	s := &status{}
 	doc, err := p.Data.LatestDeviceStatus()
 	if err != nil {
 		internalError(w, err)
 		return
 	}
 	if doc != nil {
-		d.Status = statusOf(doc)
+		s = statusOf(doc)
 	}
-
-	if d.Ranges, err = p.Data.Ranges(); err != nil {
+	latest, err := p.Data.LatestGlucose(1)
+	if err != nil {
 		internalError(w, err)
 		return
 	}
+	if len(latest) == 1 {
+		s.Trend = latest[0].Direction
+	}
+	writeJSON(w, r, s)
+}
 
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(d)
+// writeJSON answers v as JSON, gzipped when the browser accepts it: 180 days
+// of readings are about 1 MB as JSON, a quarter of that gzipped.
+func writeJSON(w http.ResponseWriter, r *http.Request, v any) {
+	h := w.Header()
+	h.Set("Content-Type", "application/json")
+	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Accept-Encoding")
+	if !strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		json.NewEncoder(w).Encode(v)
+		return
+	}
+	h.Set("Content-Encoding", "gzip")
+	gz := gzip.NewWriter(w)
+	defer gz.Close() // defer: the gzip end is written when writeJSON returns
+	json.NewEncoder(gz).Encode(v)
 }
 
 // statusOf reads the summary out of an AAPS devicestatus document. Missing or
-// odd fields stay null; a document that is not JSON gives an empty summary.
+// odd fields stay out; a document that is not JSON gives an empty summary.
 func statusOf(doc []byte) *status {
 	var m map[string]any
 	json.Unmarshal(doc, &m)
 	s := &status{
-		IOB:         number(m, "openaps", "iob", "iob"),
-		COB:         first(number(m, "openaps", "suggested", "COB"), number(m, "openaps", "enacted", "COB")),
-		Reservoir:   number(m, "pump", "reservoir"),
-		PumpBattery: number(m, "pump", "battery", "percent"),
-		PhoneBattery: first(number(m, "uploaderBattery"),
-			number(m, "uploader", "battery")),
+		IOB:          number(m, "openaps", "iob", "iob"),
+		COB:          first(number(m, "openaps", "suggested", "COB"), number(m, "openaps", "enacted", "COB")),
+		Reservoir:    number(m, "pump", "reservoir"),
+		PumpBattery:  number(m, "pump", "battery", "percent"),
+		PhoneBattery: first(number(m, "uploaderBattery"), number(m, "uploader", "battery")),
 	}
 	// The last loop: when AAPS last enacted, or else last suggested.
 	for _, path := range [][]string{{"openaps", "enacted", "timestamp"}, {"openaps", "suggested", "timestamp"}} {
 		if t, ok := lookup(m, path...).(string); ok {
 			if when, err := time.Parse(time.RFC3339Nano, t); err == nil {
-				s.LoopAt = when.UnixMilli()
+				loop := seconds(when.UnixMilli())
+				s.Loop = &loop
 				break
 			}
 		}

@@ -1,10 +1,12 @@
 package app_test
 
 import (
-	"encoding/json"
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -88,7 +90,7 @@ func get(h http.Handler, path string, headers ...string) *httptest.ResponseRecor
 
 func TestEveryPathNeedsTheLogin(t *testing.T) {
 	h := app.New(app.Config{User: noUser, Data: &fakeData{}})
-	for _, path := range []string{"/", "/data", "/settings", "/static/app.js", "/static/uPlot.iife.min.js", "/nope"} {
+	for _, path := range []string{"/", "/data", "/status", "/settings", "/static/sucrose.js", "/static/uPlot.iife.min.js", "/nope"} {
 		if w := get(h, path); w.Code != 401 {
 			t.Errorf("%s without login: %d", path, w.Code)
 		}
@@ -112,101 +114,97 @@ func TestSecurityHeaders(t *testing.T) {
 	}
 }
 
-func TestHomePageLoadsTheScripts(t *testing.T) {
-	h, _ := newPage(t)
+func TestHomePageLoadsTheDesign(t *testing.T) {
+	h, data := newPage(t)
+	data.ranges = store.Ranges{VeryLow: 55, Low: 72, High: 160, VeryHigh: 240}
 	body := get(h, "/").Body.String()
-	for _, want := range []string{`src="/static/uPlot.iife.min.js"`, `src="/static/app.js"`, `id="chart"`, `data-hours="168"`, `href="/settings"`} {
+	for _, want := range []string{`src="/static/uPlot.iife.min.js"`, `src="/static/sucrose.js"`, `href="/static/sucrose.css"`,
+		`id="view-now"`, `id="view-days"`, `id="view-stats"`, `href="/settings"`,
+		`data-very-low="55" data-low="72" data-high="160" data-very-high="240"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("home lacks %s", want)
 		}
 	}
-	if strings.Contains(body, "<script>") || strings.Contains(body, " onclick=") {
-		t.Error("inline script on the page")
+	if strings.Contains(body, "sample.js") || strings.Contains(body, "<script>") || strings.Contains(body, " onclick=") || strings.Contains(body, ` style="`) {
+		t.Error("sample data, inline script or style attribute on the page")
 	}
+}
+
+// dataURL asks for the time span from..to (durations before pageNow).
+func dataURL(from, to time.Duration) string {
+	sec := func(d time.Duration) string { return strconv.FormatInt(pageNow.Add(-d).Unix(), 10) }
+	return "/data?from=" + sec(from) + "&to=" + sec(to)
 }
 
 func TestData(t *testing.T) {
 	h, data := newPage(t)
-	w := get(h, "/data?hours=6")
+	w := get(h, dataURL(6*time.Hour, 0))
 	if w.Code != 200 || w.Header().Get("Content-Type") != "application/json" || w.Header().Get("Cache-Control") != "no-store" {
 		t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
 	if data.askedFrom != ms(6*time.Hour) {
 		t.Errorf("asked from %d, want 6 h ago", data.askedFrom)
 	}
-	var d struct {
-		Now, From, To int64
-		Glucose       struct {
-			T []float64
-			V []float64
-		}
-		Carbs struct {
-			T []float64
-			G []float64
-		}
-		Bolus struct {
-			T, U []float64
-			SMB  []bool
-		}
-		Current *struct {
-			T         int64
-			V         float64
-			Direction string
-			Delta     *float64
-		}
-		Status *struct {
-			IOB, COB, Reservoir, PumpBattery, PhoneBattery *float64
-			LoopAt                                         int64
-		}
-		Ranges store.Ranges
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &d); err != nil {
-		t.Fatal(err)
-	}
-	if d.From != ms(6*time.Hour) || d.To != pageNow.UnixMilli() || d.Now != pageNow.UnixMilli() {
-		t.Errorf("window %d–%d now %d", d.From, d.To, d.Now)
-	}
-	// times in seconds (uPlot's unit), values in mg/dL
-	if len(d.Glucose.T) != 2 || d.Glucose.T[1] != float64(ms(5*time.Minute))/1000 || d.Glucose.V[1] != 121 {
-		t.Errorf("glucose %+v", d.Glucose)
-	}
-	if len(d.Carbs.T) != 1 || d.Carbs.G[0] != 45 || len(d.Bolus.T) != 2 || d.Bolus.U[1] != 0.25 || !d.Bolus.SMB[1] || d.Bolus.SMB[0] {
-		t.Errorf("carbs %+v bolus %+v", d.Carbs, d.Bolus)
-	}
-	if d.Current == nil || d.Current.V != 121 || d.Current.Direction != "FortyFiveUp" || d.Current.Delta == nil || *d.Current.Delta != 4 {
-		t.Errorf("current %+v", d.Current)
-	}
-	s := d.Status
-	if s == nil || *s.IOB != 1.25 || *s.COB != 12 || *s.Reservoir != 120.5 || *s.PumpBattery != 80 || *s.PhoneBattery != 87 ||
-		s.LoopAt != time.Date(2026, 12, 28, 11, 59, 0, 0, time.UTC).UnixMilli() {
-		t.Errorf("status %+v", s)
-	}
-	if d.Ranges != store.DefaultRanges {
-		t.Errorf("ranges %+v", d.Ranges)
+	// pairs of [Unix seconds, value]; SMBs apart from boluses
+	want := `{"glucose":[[` + secs(10*time.Minute) + `,117],[` + secs(5*time.Minute) + `,121]],` +
+		`"carbs":[[` + secs(2*time.Hour) + `,45]],"bolus":[[` + secs(2*time.Hour) + `,4.5]],"smb":[[` + secs(time.Hour) + `,0.25]]}`
+	if got := strings.TrimSpace(w.Body.String()); got != want {
+		t.Errorf("/data\n got %s\nwant %s", got, want)
 	}
 }
 
-func TestDataEdgeCases(t *testing.T) {
-	h, data := newPage(t)
-	for _, q := range []string{"hours=5", "hours=abc", "hours=0"} {
+func secs(ago time.Duration) string { return strconv.FormatInt(pageNow.Add(-ago).Unix(), 10) }
+
+func TestDataToIsExcluded(t *testing.T) {
+	h, _ := newPage(t)
+	// to = the newest reading's time: it is not included
+	body := get(h, dataURL(6*time.Hour, 5*time.Minute)).Body.String()
+	if strings.Contains(body, ",121]") || !strings.Contains(body, ",117]") {
+		t.Errorf("to must be excluded: %s", body)
+	}
+}
+
+func TestDataRefusals(t *testing.T) {
+	h, _ := newPage(t)
+	for _, q := range []string{"", "from=1&to=x", "from=100&to=100", "from=200&to=100", "from=-5&to=100",
+		"from=0&to=" + strconv.Itoa(401*86400)} {
 		if w := get(h, "/data?"+q); w.Code != 400 {
-			t.Errorf("%s: %d", q, w.Code)
+			t.Errorf("%q: %d", q, w.Code)
 		}
 	}
-	get(h, "/data") // default 6 h
-	if data.askedFrom != ms(6*time.Hour) {
-		t.Errorf("default window from %d", data.askedFrom)
+	if w := get(h, "/data?from=0&to="+strconv.Itoa(400*86400)); w.Code != 200 {
+		t.Errorf("400 days: %d", w.Code)
 	}
-	// A gap of more than 15 minutes: no delta. No device status: no status.
-	data.readings = []store.Reading{{Date: ms(40 * time.Minute), SGV: 100}, {Date: ms(5 * time.Minute), SGV: 130}}
-	data.status = nil
-	body := get(h, "/data?hours=3").Body.String()
-	if !strings.Contains(body, `"delta":null`) || !strings.Contains(body, `"status":null`) {
-		t.Errorf("gap / no status: %s", body)
+}
+
+func TestDataIsGzippedWhenAccepted(t *testing.T) {
+	h, _ := newPage(t)
+	w := get(h, dataURL(6*time.Hour, 0), "Accept-Encoding: gzip, deflate, br")
+	if w.Header().Get("Content-Encoding") != "gzip" || !strings.Contains(w.Header().Get("Vary"), "Accept-Encoding") {
+		t.Fatalf("headers %v", w.Header())
 	}
-	data.readings = nil
-	if body := get(h, "/data?hours=3").Body.String(); !strings.Contains(body, `"current":null`) || !strings.Contains(body, `"t":[]`) {
-		t.Errorf("no readings: %s", body)
+	zr, err := gzip.NewReader(w.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(zr)
+	if !strings.Contains(string(b), `"glucose":[[`) {
+		t.Errorf("unzipped: %s", b)
+	}
+}
+
+func TestStatus(t *testing.T) {
+	h, data := newPage(t)
+	w := get(h, "/status")
+	want := `{"iob":1.25,"cob":12,"loop":` + strconv.FormatInt(time.Date(2026, 12, 28, 11, 59, 0, 0, time.UTC).Unix(), 10) +
+		`,"reservoir":120.5,"pumpBattery":80,"phoneBattery":87,"trend":"FortyFiveUp"}`
+	if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != want {
+		t.Errorf("/status\n got %s\nwant %s", got, want)
+	}
+	// What is missing is left out.
+	data.status, data.readings = nil, nil
+	if got := strings.TrimSpace(get(h, "/status").Body.String()); got != `{}` {
+		t.Errorf("nothing known: %s", got)
 	}
 }
 
@@ -280,10 +278,11 @@ func TestSettingsRefusals(t *testing.T) {
 func TestStaticFiles(t *testing.T) {
 	h, _ := newPage(t)
 	cases := map[string]string{
-		"/static/app.js":            "text/javascript; charset=utf-8",
+		"/static/sucrose.js":        "text/javascript; charset=utf-8",
+		"/static/settings.js":       "text/javascript; charset=utf-8",
 		"/static/uPlot.iife.min.js": "text/javascript; charset=utf-8",
-		"/static/app.css":           "text/css; charset=utf-8",
-		"/static/uPlot.min.css":     "text/css; charset=utf-8",
+		"/static/sucrose.css":       "text/css; charset=utf-8",
+		"/static/icon.svg":          "image/svg+xml",
 	}
 	for path, ct := range cases {
 		w := get(h, path)

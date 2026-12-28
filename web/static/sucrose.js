@@ -1,0 +1,501 @@
+"use strict";
+(() => {
+/* ---------- server ----------
+   range(from, to): unix seconds, from inclusive, to exclusive. Resolves to
+     { glucose: [[t, mg/dL], ...], carbs: [[t, g], ...], bolus: [[t, U], ...], smb: [[t, U], ...] }, sorted by time.
+   status(): { iob, cob, loop (unix s), reservoir, pumpBattery, phoneBattery, trend? }. Leave out what you don't have.
+   trend is optional and takes the usual CGM names, such as "FortyFiveUp"; without it the arrow is worked out here. */
+const getJSON = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`The server answered ${r.status}`); return r.json() };
+// sucrose serves these next to the page (its /api/ belongs to the Nightscout API).
+const API = window.SAMPLE || {
+  range: (from, to) => getJSON(`/data?from=${Math.floor(from)}&to=${Math.ceil(to)}`),
+  status: () => getJSON("/status"),
+};
+const NONE = { glucose: [], carbs: [], bolus: [], smb: [] };
+const loadRange = async (from, to) => { const d = await API.range(from, to), out = {}; for (const k in NONE) out[k] = (d[k] || []).map(p => [+p[0], +p[1]]); return out };
+
+/* ---------- settings ---------- */
+const STALE = 10, LOOP_LATE = 15, RESERVOIR_LOW = 20, BATTERY_LOW = 20; // minutes, minutes, units, percent
+// The range limits are a server setting (/settings): the page's <body> carries
+// them as data-very-low, data-low, data-high, data-very-high, in mg/dL.
+const LIM = (() => {
+  const d = typeof document === "undefined" ? {} : document.body.dataset;
+  const mgdl = (v, dflt) => (v && Number.isFinite(+v) ? +v : dflt);
+  return { vlow: mgdl(d.veryLow, 54), low: mgdl(d.low, 70), high: mgdl(d.high, 180), vhigh: mgdl(d.veryHigh, 250) };
+})();
+const LEVELS = ["very-low", "low", "target", "high", "very-high"];
+const NAMES = { "very-low": "Very low", low: "Low", target: "In range", high: "High", "very-high": "Very high" };
+const level = v => v < LIM.vlow ? "very-low" : v < LIM.low ? "low" : v <= LIM.high ? "target" : v <= LIM.vhigh ? "high" : "very-high";
+
+/* ---------- helpers ---------- */
+const $ = id => document.getElementById(id);
+const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
+const oneOf = (list, v, dflt) => list.includes(v) ? v : dflt;
+let units = oneOf(["mgdl", "mmol"], store.get("units"), "mgdl");
+const unitName = () => units === "mmol" ? "mmol/L" : "mg/dL";
+const gl = v => units === "mmol" ? (v / 18.0182).toFixed(1) : String(Math.round(v)); // 18.0182 as Nightscout
+const u1 = v => (Math.round(v * 10) / 10).toFixed(1), u2 = v => String(Math.round(v * 100) / 100), r0 = v => String(Math.round(v));
+const pct = v => v > 0 && v < 1 ? "<1%" : Math.round(v) + "%";
+const dur = min => { min = Math.round(min); const h = Math.floor(min / 60), m = min % 60; return h && m ? `${h}h ${m}m` : h ? `${h}h` : `${m}m` };
+const h12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
+const clock = t => new Date(t * 1000).toLocaleTimeString([], { hour: h12 ? "numeric" : "2-digit", minute: "2-digit" });
+const dateText = (d, o) => d.toLocaleDateString([], o);
+const midnight = (d = new Date(), add = 0) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + add);
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+const sec = d => d.getTime() / 1000, nowSec = () => Date.now() / 1000;
+const sum = a => a.reduce((s, p) => s + p[1], 0);
+const within = (d, a, b) => { const o = {}; for (const k in NONE) o[k] = d[k].filter(p => p[0] >= a && p[0] < b); return o };
+const nearest = (list, t, reach) => { let best = null; for (const p of list) if (Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p; return best };
+
+// Text only, so nothing from the server is read as HTML. Sizes go through .style (CSSOM), which the CSP allows.
+const el = (tag, props = {}, ...kids) => {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) k === "css" ? Object.assign(e.style, v) : k.startsWith("aria-") || k === "role" ? e.setAttribute(k, v) : e[k] = v;
+  e.append(...kids.filter(k => k != null && k !== false));
+  return e;
+};
+const fig = (label, value, unit, sub, key) => el("div", {}, el("dt", {}, key && el("i", { className: "key " + key }), label), el("dd", {}, value, unit && el("small", {}, unit)), sub && el("dd", { className: "sub" }, sub));
+const press = (id, v) => { for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === String(v)) };
+
+let C = {};
+const readColors = () => { const s = getComputedStyle(document.documentElement); for (const k of ["bg", "fg", "mute", "grid", "band", "carbs", "insulin", ...LEVELS]) C[k] = s.getPropertyValue("--" + k).trim() };
+
+/* ---------- statistics ---------- */
+function stats(g) {
+  const n = g.length; if (!n) return null;
+  const share = Object.fromEntries(LEVELS.map(k => [k, 0]));
+  let s = 0, lo = g[0], hi = g[0];
+  for (const p of g) { share[level(p[1])] += 100 / n; s += p[1]; if (p[1] < lo[1]) lo = p; if (p[1] > hi[1]) hi = p }
+  const mean = s / n, sd = Math.sqrt(g.reduce((a, p) => a + (p[1] - mean) ** 2, 0) / n);
+  for (const k of LEVELS) if (share[k] < 1e-9) share[k] = 0;
+  return { n, mean, sd, cv: sd / mean * 100, gmi: 3.31 + .02392 * mean, share, lo, hi };
+}
+const quantile = (a, q) => { const i = (a.length - 1) * q, f = Math.floor(i); return a[f] + ((a[f + 1] ?? a[f]) - a[f]) * (i - f) };
+
+// Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
+// pure functions and stop here.
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, profile, LIM }; return }
+function tirBar(node, st) {
+  node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
+  node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
+}
+
+/* ---------- drawing shared by all charts ---------- */
+const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", dpr = () => devicePixelRatio || 1;
+
+// Hard-stop vertical gradient: the line takes the colour of the range it is in.
+function rangeStroke(u) {
+  const top = u.bbox.top, h = u.bbox.height, grad = u.ctx.createLinearGradient(0, top, 0, top + h);
+  let last = 0;
+  for (const [limit, k] of [[LIM.vhigh, "very-high"], [LIM.high, "high"], [LIM.low, "target"], [LIM.vlow, "low"], [-1e4, "very-low"]]) {
+    const p = Math.min(1, Math.max(0, (u.valToPos(limit, "y", true) - top) / h));
+    grad.addColorStop(last, C[k]); grad.addColorStop(p, C[k]); last = p;
+  }
+  return grad;
+}
+function paintBand(u) {
+  const { ctx, bbox: b } = u, y = u.valToPos(LIM.high, "y", true);
+  ctx.save(); ctx.fillStyle = C.band; ctx.fillRect(b.left, y, b.width, u.valToPos(LIM.low, "y", true) - y); ctx.restore();
+}
+// Fill the area where glucose leaves the target band, so the size of a high or low can be seen at a glance.
+function paintExcursions(u) {
+  const { ctx, bbox: b } = u, [X, Y] = u.data, x = v => u.valToPos(v, "x", true), y = v => u.valToPos(v, "y", true);
+  for (const [limit, col, top, bot] of [[LIM.high, C.high, b.top, y(LIM.high)], [LIM.low, C.low, y(LIM.low), b.top + b.height]]) {
+    ctx.save(); ctx.beginPath(); ctx.rect(b.left, top, b.width, bot - top); ctx.clip(); ctx.beginPath();
+    const base = y(limit); let open = false, px = 0;
+    for (let i = 0; i <= X.length; i++) {
+      if (i < X.length && Y[i] != null) { px = x(X[i]); if (!open) { ctx.moveTo(px, base); open = true } ctx.lineTo(px, y(Y[i])) }
+      else if (open) { ctx.lineTo(px, base); ctx.closePath(); open = false }
+    }
+    ctx.globalAlpha = .26; ctx.fillStyle = col; ctx.fill(); ctx.restore();
+  }
+}
+// uPlot rows. The line breaks wherever readings are more than 16 minutes apart.
+function toSeries(g) {
+  const X = [], Y = []; let prev = 0;
+  for (const [t, v] of g) { if (prev && t - prev > 960) { X.push(prev + 1); Y.push(null) } if (t > prev) { X.push(t); Y.push(v); prev = t } }
+  return [X, Y];
+}
+// Ticks on local clock hours, as many as fit; midnight shows the date.
+function xSplits(u) {
+  const { min, max } = u.scales.x, room = u.bbox.width / dpr() / (h12 ? 62 : 56), hours = (max - min) / 3600;
+  const step = [.25, .5, 1, 2, 3, 6, 12, 24, 48].find(s => hours / s <= room) || 48, out = [], d = midnight(new Date(min * 1000));
+  for (let h = 0; ; h += step) { const t = sec(new Date(d.getFullYear(), d.getMonth(), d.getDate(), Math.floor(h), h % 1 * 60)); if (t > max) break; if (t >= min) out.push(t) }
+  return out;
+}
+const xText = dates => (u, v) => v.map(t => { const d = new Date(t * 1000), h = d.getHours(); return d.getMinutes() || (!h12 && (h || !dates)) ? clock(t) : h || !dates ? `${h % 12 || 12} ${h < 12 ? "AM" : "PM"}` : dateText(d, { weekday: "short", day: "numeric" }) });
+const axes = (top, dates) => {
+  const base = { font: `13px ${FONT}`, stroke: () => C.mute, grid: { stroke: () => C.grid, width: 1 }, ticks: { show: false } };
+  return [{ ...base, size: 28, gap: 7, splits: xSplits, values: xText(dates) },
+    { ...base, scale: "y", size: 38, gap: 6, splits: () => [54, 70, 180, 250, 300, 350, 400].filter(v => v <= top), values: (u, v) => v.map(gl) }];
+};
+const quiet = { stroke: "transparent", width: 0, points: { show: false } };
+const cursorDot = { size: 11, width: 2, stroke: () => C.bg, fill: u => { const v = u.data[1][u.cursor.idx]; return v == null ? "transparent" : C[level(v)] } };
+const setX = (u, px) => u.setCursor({ left: Math.min(u.over.clientWidth - 1, Math.max(0, px)), top: 10 });
+const hideX = u => u.setCursor({ left: -10, top: -10 });
+function arrowKeys(box, u) {
+  box.onkeydown = e => {
+    if (e.key === "Escape") return hideX(u);
+    if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+    e.preventDefault();
+    const { min, max } = u.scales.x, stepBy = Math.max(300, (max - min) / 288) * (e.key === "ArrowLeft" ? -1 : 1);
+    setX(u, u.valToPos((u.cursor.left >= 0 ? u.posToVal(u.cursor.left, "x") : (min + max) / 2) + stepBy, "x"));
+  };
+}
+
+/* ---------- now: current value and status ---------- */
+const ARROWS = { DoubleUp: [-90, 2, "rising very fast"], SingleUp: [-90, 1, "rising fast"], FortyFiveUp: [-45, 1, "rising"], Flat: [0, 1, "steady"], FortyFiveDown: [45, 1, "falling"], SingleDown: [90, 1, "falling fast"], DoubleDown: [90, 2, "falling very fast"] };
+function trendOf(g) {
+  const last = g[g.length - 1], back = nearest(g.slice(0, -1), last[0] - 900, 330); if (!back) return null;
+  const r = (last[1] - back[1]) / ((last[0] - back[0]) / 60), a = Math.abs(r), up = r > 0; // mg/dL per minute
+  return a < 1 ? "Flat" : (a < 2 ? "FortyFive" : a < 3 ? "Single" : "Double") + (up ? "Up" : "Down");
+}
+let recent = [], status = {};
+async function loadNow() {
+  const t = nowSec();
+  // A failed call keeps the last known value on screen; its age keeps counting and it turns stale.
+  await Promise.all([
+    loadRange(t - 3600, t + 60).then(d => { if (d.glucose.length) recent = d.glucose }).catch(() => {}),
+    API.status().then(s => status = s || {}).catch(() => {}),
+  ]);
+  drawNow();
+}
+function drawNow() {
+  const last = recent[recent.length - 1], box = $("sg");
+  if (!last) { box.className = "sg empty"; $("sgValue").textContent = "–"; $("arrow").replaceChildren(); $("sgNote").replaceChildren("No reading", el("span", {}, "in the last hour")) }
+  else {
+    const age = Math.max(0, Math.floor((nowSec() - last[0]) / 60)), stale = age >= STALE, prev = recent[recent.length - 2];
+    const diff = prev && last[0] - prev[0] < 960 ? last[1] - prev[1] : null, a = stale ? null : ARROWS[status.trend] || ARROWS[trendOf(recent)];
+    box.className = "sg " + (stale ? "stale" : "is-" + level(last[1]));
+    $("sgValue").textContent = gl(last[1]);
+    $("arrow").replaceChildren(...(a ? Array.from({ length: a[1] }, () => {
+      const s = document.createElementNS("http://www.w3.org/2000/svg", "svg"), p = document.createElementNS(s.namespaceURI, "path");
+      s.setAttribute("viewBox", "0 0 24 24"); s.setAttribute("aria-hidden", "true"); p.setAttribute("d", "M4 12h16M13 5l7 7-7 7"); p.setAttribute("transform", `rotate(${a[0]} 12 12)`); s.append(p); return s;
+    }) : []));
+    const change = diff == null ? unitName() : `${diff > 0 ? "+" : diff < 0 ? "−" : "±"}${gl(Math.abs(diff))} ${unitName()}`;
+    $("sgNote").replaceChildren(stale ? "Old reading" : change, el("span", {}, age < 1 ? "just now" : `${age > 59 ? dur(age) : age + " min"} ago`));
+    box.setAttribute("aria-label", `${gl(last[1])} ${unitName()}, ${a ? a[2] : ""}`);
+  }
+  const s = status, has = v => v != null && Number.isFinite(+v), loop = has(s.loop) ? Math.max(0, Math.floor((nowSec() - s.loop) / 60)) : null;
+  const item = (name, rest, value, warn) => el("div", { className: warn ? "warn" : "", title: warn || "" }, el("dt", {}, name, rest && el("span", { className: "full" }, " " + rest)), el("dd", {}, value));
+  $("status").replaceChildren(
+    item("IOB", "", has(s.iob) ? (+s.iob).toFixed(2) + " U" : "–"),
+    item("COB", "", has(s.cob) ? r0(s.cob) + " g" : "–"),
+    item("Loop", "", loop == null ? "–" : loop < 1 ? "now" : loop > 59 ? Math.floor(loop / 60) + " h" : loop + " min", loop >= LOOP_LATE && "The loop has not run lately"),
+    item("Reservoir", "", has(s.reservoir) ? r0(s.reservoir) + " U" : "–", has(s.reservoir) && s.reservoir < RESERVOIR_LOW && "Reservoir is low"),
+    item("Pump", "battery", has(s.pumpBattery) ? r0(s.pumpBattery) + "%" : "–", has(s.pumpBattery) && s.pumpBattery < BATTERY_LOW && "Pump battery is low"),
+    item("Phone", "battery", has(s.phoneBattery) ? r0(s.phoneBattery) + "%" : "–", has(s.phoneBattery) && s.phoneBattery < BATTERY_LOW && "Phone battery is low"));
+}
+
+/* ---------- now: chart ---------- */
+let hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12), live = true, win = { from: 0, to: 0 }, data = NONE, shown = NONE, chart, panning = false, ticket = 0, failed = "";
+const LANES = [
+  { key: "carbs", name: "Carbs", unit: "g", fmt: r0 },
+  { key: "bolus", name: "Bolus", unit: "U", fmt: u2 },
+  { key: "smb", name: "SMB", unit: "U", fmt: u2 },
+];
+
+// Carbs, bolus and SMB share the glucose plot, drawn behind the trace. Insulin rises from the time axis. SMBs
+// have their own scale (square root, so 0.1 U is still a visible line) and every bolus stands taller than any SMB. Carbs are circles just above the insulin, low enough that the trace rarely reaches them.
+const STRIP = 58, SMB_H = 26, BOLUS_H = 40, CARBS_Y = 67; // px: room under 40 mg/dL, tallest SMB and bolus, height of the carb circles
+function paintTreatments(u) {
+  const { ctx, bbox: b } = u, r = dpr(), dense = (u.scales.x.max - u.scales.x.min) / 3600 / (b.width / r), label = dense < .1;
+  const base = b.top + b.height, x = t => u.valToPos(t, "x", true), inView = px => px >= b.left && px <= b.left + b.width;
+  const maxB = Math.max(4, ...shown.bolus.map(p => p[1])), maxS = Math.max(.3, ...shown.smb.map(p => p[1])), slim = dense > .1 ? .5 : dense > .05 ? .7 : 1;
+  const tall = { smb: v => SMB_H * Math.sqrt(Math.min(1, v / maxS)), bolus: v => SMB_H + 3 + (BOLUS_H - SMB_H - 3) * Math.min(1, v / maxB) };
+  ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.lineJoin = "round";
+  ctx.fillStyle = C.insulin;
+  for (const [key, w] of [["smb", 3], ["bolus", 5.5]]) for (const [t, v] of data[key]) {
+    const px = x(t), bw = Math.max(1.25, w * slim) * r, h = tall[key](v) * r;
+    if (inView(px)) { ctx.beginPath(); ctx.roundRect(px - bw / 2, base - h, bw, h, [bw / 2, bw / 2, 0, 0]); ctx.fill() }
+  }
+  if (label) {
+    ctx.font = `600 ${12.5 * r}px ${FONT}`; ctx.strokeStyle = C.bg; ctx.lineWidth = 3 * r; ctx.fillStyle = C.fg;
+    let end = -1e9;
+    for (const [t, v] of data.bolus) {
+      const px = x(t); if (!inView(px)) continue;
+      const text = u2(v), half = ctx.measureText(text).width / 2, tx = Math.min(b.left + b.width - half - 2 * r, Math.max(b.left + half + 2 * r, px));
+      if (tx - half < end + 4 * r) continue;
+      const ty = base - (tall.bolus(v) + 4) * r;
+      ctx.strokeText(text, tx, ty); ctx.fillText(text, tx, ty); end = tx + half;
+    }
+  }
+  const R = (label ? 10.5 : 3) * r; let lastX = -1e9;
+  ctx.font = `650 ${11.5 * r}px ${FONT}`; ctx.textBaseline = "middle"; ctx.lineWidth = 1.5 * r; ctx.strokeStyle = C.bg;
+  for (const [t, v] of data.carbs) {
+    const px = x(t); if (!inView(px)) continue;
+    let cx = Math.min(b.left + b.width - R, Math.max(b.left + R, px)); const cy = base - CARBS_Y * r;
+    if (label) cx = Math.max(cx, lastX + 1.9 * R); // entries close together sit side by side; the readout has exact times
+    lastX = cx;
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, 7); ctx.fillStyle = C.carbs; ctx.fill(); if (label) ctx.stroke();
+    if (label) { ctx.fillStyle = "#10262b"; ctx.fillText(r0(v), cx, cy + .5 * r) }
+  }
+  ctx.restore();
+}
+function paintExtremes(u) { // number on the highest and lowest reading in view
+  const st = stats(shown.glucose); if (!st || panning) return;
+  const { ctx, bbox: b } = u, r = dpr();
+  ctx.save(); ctx.font = `650 ${14 * r}px ${FONT}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.lineJoin = "round"; ctx.strokeStyle = C.bg;
+  for (const p of [st.hi, st.lo]) {
+    const x = u.valToPos(p[0], "x", true), y = u.valToPos(p[1], "y", true), text = gl(p[1]), half = ctx.measureText(text).width / 2;
+    ctx.beginPath(); ctx.arc(x, y, 4.5 * r, 0, 7); ctx.fillStyle = C[level(p[1])]; ctx.fill(); ctx.lineWidth = 2 * r; ctx.stroke();
+    const tx = Math.min(b.left + b.width - half - 3 * r, Math.max(b.left + half + 3 * r, x)), ty = y - 10 * r;
+    ctx.lineWidth = 4 * r; ctx.strokeText(text, tx, ty); ctx.fillStyle = C.fg; ctx.fillText(text, tx, ty);
+  }
+  ctx.restore();
+}
+function winLabel() {
+  if (live) return `Last ${hours === 168 ? "7 days" : hours + " hours"}`;
+  const a = new Date(win.from * 1000), b = new Date(win.to * 1000), o = { weekday: "short", month: "short", day: "numeric" };
+  if (+a === +midnight(a) && +b === +midnight(a, 1)) return dateText(a, { weekday: "long", month: "long", day: "numeric" });
+  return `${dateText(a, o)}, ${clock(win.from)} to ${iso(a) === iso(b) ? "" : dateText(b, o) + ", "}${clock(win.to)}`;
+}
+function drawReadout(u) {
+  const out = $("readout");
+  if (failed) return out.replaceChildren(failed);
+  if (!u || panning || !(u.cursor.left >= 0)) return out.replaceChildren(winLabel(), !shown.glucose.length ? el("span", {}, "No glucose readings") : "");
+  const t = u.posToVal(u.cursor.left, "x"), g = nearest(data.glucose, t, 480), reach = Math.max(300, (win.to - win.from) / u.over.clientWidth * 7);
+  const parts = LANES.map(L => { const near = data[L.key].filter(p => Math.abs(p[0] - t) <= reach); return near.length ? `${L.name} ${L.fmt(sum(near))} ${L.unit}` + (near.length > 1 ? ` (${near.length})` : "") : null }).filter(Boolean);
+  const when = g ? g[0] : t;
+  out.replaceChildren(g ? `${gl(g[1])} ${unitName()}` : "No reading", el("span", {}, (hours > 24 ? dateText(new Date(when * 1000), { weekday: "short" }) + " " : "") + clock(when)), ...parts.map(p => el("span", {}, p)));
+}
+function drawChart() {
+  const box = $("chart"), width = box.clientWidth; if (!width) return;
+  const small = width < 640, glH = small ? 235 : Math.min(400, Math.max(270, innerHeight * .4));
+  const at = chart && chart.cursor.left >= 0 ? chart.cursor.left : null, top = Math.max(260, ...shown.glucose.map(p => p[1] + 25)), bottom = 40;
+  chart?.destroy(); box.replaceChildren();
+  const series = toSeries(data.glucose); if (!series[0].length) { series[0].push(win.from); series[1].push(null) }
+  const u = chart = new uPlot({
+    width, height: glH + STRIP + 36, padding: [8, 14, 0, 0], legend: { show: false },
+    cursor: { y: false, points: cursorDot, drag: { x: false, y: false, setScale: false } },
+    scales: { x: { time: false, range: () => [win.from, win.to] }, y: { range: () => [bottom - (top - bottom) * STRIP / glH, top] } },
+    axes: axes(top, true), series: [{}, { stroke: rangeStroke, width: 2.5, points: { show: false } }],
+    hooks: { drawClear: [paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintExtremes], setCursor: [drawReadout] },
+  }, series, box);
+  arrowKeys(box, u); dragToPan(box, u);
+  if (at != null) setX(u, at); else drawReadout(u);
+}
+function dragToPan(box, u) {
+  let down = null;
+  u.over.addEventListener("pointerdown", e => { if (e.button) return; down = { x: e.clientX, from: win.from } });
+  u.over.addEventListener("pointermove", e => {
+    if (!down) return;
+    const dx = e.clientX - down.x, w = win.to - win.from;
+    if (!panning && Math.abs(dx) < 8) return;
+    if (!panning) { panning = true; box.classList.add("panning"); try { u.over.setPointerCapture(e.pointerId) } catch {} hideX(u) }
+    const from = Math.min(nowSec() - w, down.from - dx / u.over.clientWidth * w);
+    win = { from, to: from + w }; live = win.to > nowSec() - 60;
+    u.setScale("x", { min: win.from, max: win.to }); drawReadout(u);
+  });
+  const end = e => {
+    if (!down) return;
+    const was = panning; down = null; panning = false; box.classList.remove("panning");
+    if (was) loadChart(); else if (e.type === "pointerup" && e.pointerType !== "mouse") setX(u, e.clientX - u.over.getBoundingClientRect().left);
+  };
+  u.over.addEventListener("pointerup", end); u.over.addEventListener("pointercancel", end);
+}
+async function loadChart() {
+  const mine = ++ticket, w = live ? hours * 3600 : win.to - win.from;
+  if (live) { const t = nowSec(); win = { from: t - w, to: t } }
+  try { // one window extra on each side, so a drag has something to show
+    const d = await loadRange(win.from - w, Math.min(nowSec() + 60, win.to + w));
+    if (mine !== ticket || panning) return;
+    data = d; failed = "";
+  } catch (e) { if (mine !== ticket || panning) return; data = NONE; failed = `Could not load. ${e.message}.` } // never leave other hours under this label
+  drawWindow();
+}
+function drawWindow() {
+  shown = within(data, win.from, win.to);
+  const st = stats(shown.glucose);
+  press("hours", live || win.to - win.from === hours * 3600 ? hours : "");
+  $("next").disabled = $("toNow").disabled = live;
+  $("date").max = iso(new Date()); $("date").value = iso(new Date(win.to * 1000 - 1000));
+  $("winTitle").textContent = winLabel();
+  $("winFigs").replaceChildren(
+    fig("In range", st ? pct(st.share.target) : "–"), fig("Average", st ? gl(st.mean) : "–", unitName()), fig("Variation", st ? pct(st.cv) : "–", "CV"),
+    fig("Carbs", r0(sum(shown.carbs)), "g", null, "carbs"), fig("Bolus", u1(sum(shown.bolus)), "U", null, "bolus"), fig("SMB", u1(sum(shown.smb)), "U", null, "smb"));
+  tirBar($("winTir"), st);
+  $("chart").setAttribute("aria-label", `${winLabel()}. ` + (st ? `Glucose from ${gl(st.lo[1])} to ${gl(st.hi[1])} ${unitName()}. Use the arrow keys to read values.` : "No glucose readings."));
+  drawChart(); if ($("log").open) drawLog();
+}
+function drawLog() {
+  const rows = LANES.flatMap(L => shown[L.key].map(p => [p[0], L, p[1]])).sort((a, b) => b[0] - a[0]).slice(0, 300), long = win.to - win.from > 86400;
+  $("logRows").replaceChildren(...rows.map(([t, L, v]) => { const g = nearest(shown.glucose, t, 480), c = s => el("td", { className: "num" }, s);
+    return el("tr", {}, el("td", {}, (long ? dateText(new Date(t * 1000), { weekday: "short" }) + " " : "") + clock(t)), c(g ? gl(g[1]) : "–"), ...LANES.map(l => c(l === L ? `${L.fmt(v)} ${L.unit}` : ""))) }));
+}
+const showDate = d => { win = { from: sec(d), to: sec(midnight(d, 1)) }; live = false; hours = 24; loadChart() };
+const goNow = () => { live = true; loadChart() };
+const shift = dir => { const w = win.to - win.from, t = nowSec(); let from = win.from + dir * w; if (from + w >= t) return goNow(); win = { from, to: from + w }; live = false; loadChart() };
+
+/* ---------- days ---------- */
+let daysShown = 12, minis = [], days;
+const splitDays = (d, first, n) => Array.from({ length: n }, (_, i) => { const date = midnight(first, i); return { date, from: sec(date), to: sec(midnight(date, 1)), ...within(d, sec(date), sec(midnight(date, 1))) } });
+async function showDays() {
+  const mine = ++ticket, first = midnight(new Date(), 1 - daysShown);
+  try { const d = await loadRange(sec(first), sec(midnight(new Date(), 1))); if (mine !== ticket) return; days = splitDays(d, first, daysShown).reverse() }
+  catch (e) { if (mine !== ticket) return; days = null; $("dayGrid").replaceChildren(el("p", { className: "note" }, `The days could not be loaded. ${e.message}. Reload to try again.`)); return }
+  drawDays();
+}
+function drawDays() {
+  if (!days) return;
+  minis.forEach(u => u.destroy()); minis = [];
+  const top = Math.max(300, ...days.map(d => d.glucose.reduce((m, p) => Math.max(m, p[1]), 0) + 10));
+  const slots = days.map(d => { const st = stats(d.glucose), plot = el("div"); return [d, plot, el("a", { className: "day", href: "#" + iso(d.date) },
+    el("header", {}, el("b", {}, dateText(d.date, { weekday: "short", month: "short", day: "numeric" })), el("strong", {}, st ? pct(st.share.target) : "–")),
+    plot, el("p", { className: "sub" }, (st ? `Average ${gl(st.mean)}, ` : "") + `${r0(sum(d.carbs))} g carbs, ${u1(sum(d.bolus))} U bolus, ${u1(sum(d.smb))} U SMB`))] });
+  $("dayGrid").replaceChildren(...slots.map(s => s[2]));
+  for (const [d, plot] of slots) { const s = toSeries(d.glucose); if (!s[0].length) { s[0].push(d.from); s[1].push(null) } minis.push(new uPlot({
+    width: plot.clientWidth, height: 116, padding: [4, 0, 4, 0], legend: { show: false }, cursor: { show: false },
+    scales: { x: { time: false, range: () => [d.from, d.to] }, y: { range: [40, top] } }, axes: [{ show: false }, { show: false }],
+    series: [{}, { stroke: rangeStroke, width: 2, points: { show: false } }], hooks: { drawClear: [paintBand], drawAxes: [paintExcursions] },
+  }, s, plot)) }
+}
+
+/* ---------- statistics ---------- */
+let period = oneOf([7, 14, 30, 90], +store.get("period"), 14), mode = "bands", stat, agp;
+async function showStats() {
+  const mine = ++ticket, today = midnight(), first = midnight(today, -period), before = midnight(first, -period);
+  $("statTitle").textContent = `Last ${period} days`; press("period", period);
+  try { // whole days only, so today's unfinished numbers don't skew the averages
+    const all = await loadRange(sec(before), sec(today)); if (mine !== ticket) return;
+    stat = { first, last: midnight(today, -1), now: within(all, sec(first), sec(today)), was: within(all, sec(before), sec(first)) };
+  } catch (e) { if (mine !== ticket) return; stat = null; $("statBody").hidden = true; $("statNote").textContent = `The statistics could not be loaded. ${e.message}. Reload to try again.`; return }
+  drawStats();
+}
+function drawStats() {
+  if (!stat) return;
+  const { now, was, first, last } = stat, st = stats(now.glucose), old = stats(was.glucose), short = { month: "short", day: "numeric" };
+  $("statBody").hidden = !st;
+  if (!st) { $("statNote").textContent = "No glucose readings in this period."; return }
+  const all = splitDays(now, first, period), n = all.filter(d => d.glucose.length).length, wasN = new Set(was.glucose.map(p => iso(new Date(p[0] * 1000)))).size;
+  const ok = stat.ok = old && wasN >= period * .7, sensor = g => Math.min(100, g.length / (period * 288) * 100);
+  const vs = (a, b, f, unit = "") => { if (!ok) return null; const t = f(Math.abs(a - b)); return +t === 0 ? "no change" : `${a > b ? "up" : "down"} ${t}${+t === 1 ? unit.replace("points", "point") : unit}` };
+  const per = (d, k, m) => sum(d[k]) / m, ins = (d, m) => per(d, "bolus", m) + per(d, "smb", m), s = st.share;
+  $("statNote").textContent = `${dateText(first, short)} to ${dateText(last, short)}.` + (ok ? ` Changes compare with the ${period} days before.` : "");
+  $("statFigs").replaceChildren(
+    fig("In range", pct(s.target), "", ok && vs(s.target, old.share.target, r0, " points")),
+    fig("Average", gl(st.mean), unitName(), vs(st.mean, old.mean, gl)),
+    fig("GMI", st.gmi.toFixed(1) + "%", "", vs(st.gmi, old?.gmi, v => v.toFixed(1)) || "estimate of A1c"),
+    fig("Sensor active", pct(sensor(now.glucose)), "", sensor(now.glucose) < 70 ? "under 70%, read with care" : vs(sensor(now.glucose), sensor(was.glucose), r0, " points")),
+    fig("Variation", pct(st.cv), "CV", Math.round(st.cv) <= 36 ? "steady, 36% or less" : "goal is 36% or less"),
+    fig("Std. deviation", gl(st.sd), unitName(), vs(st.sd, old?.sd, gl)),
+    fig("Insulin per day", u1(ins(now, n)), "U", `${u1(per(now, "bolus", n))} bolus, ${u1(per(now, "smb", n))} SMB`),
+    fig("Carbs per day", r0(per(now, "carbs", n)), "g", vs(per(now, "carbs", n), per(was, "carbs", wasN), r0, " g")));
+
+  tirBar($("statTir"), st);
+  const one = units === "mmol" ? 1.8018 : 1, rows = [
+    ["very-high", `above ${gl(LIM.vhigh)}`, s["very-high"] < 5, "under 5%"], ["high", `${gl(LIM.high + one)}–${gl(LIM.vhigh)}`, s.high + s["very-high"] < 25, "under 25%, all highs"],
+    ["target", `${gl(LIM.low)}–${gl(LIM.high)}`, s.target > 70, "over 70%"],
+    ["low", `${gl(LIM.vlow)}–${gl(LIM.low - one)}`, s.low + s["very-low"] < 4, "under 4%, all lows"], ["very-low", `below ${gl(LIM.vlow)}`, s["very-low"] < 1, "under 1%"]];
+  const num = (...k) => el("td", { className: "num" }, ...k), sub = t => el("div", { className: "sub" }, t);
+  $("rangeRows").replaceChildren(...rows.map(([k, span, met, goal]) => el("tr", { className: k === "target" ? "main" : "" }, el("td", {}, el("i", { className: "key " + k }), NAMES[k], sub(span)),
+    num(s[k] > 0 && s[k] < 10 ? s[k].toFixed(1) + "%" : pct(s[k])), num(dur(s[k] * 14.4)), num(met ? "Met" : "Not met", sub(goal)))));
+
+  const group = (list, keyOf) => { const m = new Map(list.map(x => [x[0], []])); for (const p of now.glucose) m.get(keyOf(new Date(p[0] * 1000))).push(p); return list.map(([k, name]) => {
+    const g = stats(m.get(k)), bar = el("div", { className: "tir", role: "img" }); tirBar(bar, g);
+    return el("div", { className: "r" }, el("span", {}, name, el("span", { className: "sub" }, g ? `avg ${gl(g.mean)}` : "no data")), bar, el("span", {}, g ? pct(g.share.target) : "–")) }) };
+  const ap = h => h % 24 < 12 ? "am" : "pm", span = (a, b) => h12 ? `${a % 12 || 12}${ap(a) === ap(b) ? "" : ap(a)}–${b % 12 || 12}${ap(b)}` : `${a}–${b}`;
+  $("byHour").replaceChildren(...group([0, 4, 8, 12, 16, 20].map(h => [h, span(h, h + 4)]), d => Math.floor(d.getHours() / 4) * 4));
+  $("byWeekday").replaceChildren(...group([1, 2, 3, 4, 5, 6, 0].map(w => [w, dateText(new Date(2024, 0, 7 + w), { weekday: "long" })]), d => d.getDay()));
+
+  const maxI = Math.max(1, ...all.map(d => sum(d.bolus) + sum(d.smb))), maxC = Math.max(1, ...all.map(d => sum(d.carbs)));
+  const tell = d => { const g = stats(d.glucose); return `${dateText(d.date, { weekday: "short", ...short })}: ${g ? pct(g.share.target) + " in range, average " + gl(g.mean) : "no readings"}, ${u1(sum(d.bolus))} U bolus, ${u1(sum(d.smb))} U SMB, ${r0(sum(d.carbs))} g carbs` };
+  const columns = (id, parts) => $(id).replaceChildren(...all.map(d => { const say = () => $("colPick").textContent = tell(d);
+    return el("button", { onclick: () => location.hash = iso(d.date), onpointerenter: say, onfocus: say, "aria-label": tell(d) }, ...parts(d).filter(p => p[1] > 0).map(([k, v]) => el("i", { className: k, css: { height: v + "%" } }))) }));
+  columns("cTir", d => { const g = stats(d.glucose); return g ? [...LEVELS].reverse().map(k => [k, g.share[k]]) : [] });
+  columns("cIns", d => [["smb", sum(d.smb) / maxI * 100], ["bolus", sum(d.bolus) / maxI * 100]]);
+  columns("cCarb", d => [["carbs", sum(d.carbs) / maxC * 100]]);
+  $("insKey").replaceChildren(el("i", { className: "key bolus" }), "bolus", el("i", { className: "key smb" }), `SMB, most ${u1(maxI)} U`);
+  $("carbKey").textContent = `most ${r0(maxC)} g`; $("colPick").textContent = "";
+  $("colDates").replaceChildren(el("span", {}, dateText(first, short)), el("span", {}, dateText(last, short)));
+  stat.days = all; drawAgp();
+}
+
+// Percentiles per quarter hour of the day, each pooled with its neighbours to steady short periods.
+function profile(g, qs) {
+  const bins = Array.from({ length: 96 }, () => []);
+  for (const [t, v] of g) { const d = new Date(t * 1000), i = d.getHours() * 4 + Math.floor(d.getMinutes() / 15); for (const j of [i + 95, i, i + 1]) bins[j % 96].push(v) }
+  bins.forEach(b => b.sort((a, c) => a - c));
+  return qs.map(q => Array.from({ length: 97 }, (_, i) => { const b = bins[i % 96]; return b.length > 4 ? quantile(b, q) : null }));
+}
+const AGP_NOTE = {
+  bands: () => "Half of all readings fall in the inner band, nine in ten in the outer one. The line is the median.",
+  overlay: () => "Every day as its own line, with the median on top.",
+  compare: () => stat.ok ? `The median now, with the ${period} days before as a dashed line.` : "There are not enough earlier readings to compare with.",
+};
+function drawAgp() {
+  const box = $("agp"), width = box.clientWidth; if (!width || !stat?.now.glucose.length) return;
+  press("agpMode", mode); $("agpNote").textContent = AGP_NOTE[mode]();
+  const Q = profile(stat.now.glucose, [.05, .25, .5, .75, .95]), before = mode === "compare" && stat.ok ? profile(stat.was.glucose, [.5])[0] : null;
+  const base = sec(new Date(2024, 0, 10)), X = Array.from({ length: 97 }, (_, i) => base + i * 900), nums = a => a.filter(v => v != null);
+  const top = Math.max(260, ...nums(Q[4]).map(v => v + 15), mode === "overlay" ? stats(stat.now.glucose).hi[1] + 10 : 0), names = ["5%", "25%", "50%", "75%", "95%"], small = width < 640;
+  agp?.destroy(); box.replaceChildren();
+  const median = { stroke: rangeStroke, width: 3.5, points: { show: false } };
+  const u = agp = new uPlot({
+    width, height: small ? 270 : 360, padding: [8, mode === "bands" ? 38 : 26, 0, 0], legend: { show: false },
+    cursor: { y: false, drag: { x: false, y: false, setScale: false }, points: { show: false } },
+    scales: { x: { time: false, range: () => [base, base + 86400] }, y: { range: [40, top] } }, axes: axes(top, false),
+    bands: mode === "bands" ? [{ series: [5, 1], fill: () => C.fg + "1a" }, { series: [4, 2], fill: () => C.fg + "2b" }] : [],
+    series: mode === "bands" ? [{}, quiet, { ...quiet }, median, { ...quiet }, { ...quiet }] : [{}, before ? { stroke: () => C.fg, width: 2, dash: [6, 5], points: { show: false } } : quiet, median],
+    hooks: {
+      drawClear: [paintBand],
+      drawAxes: [u => { // all days
+        if (mode !== "overlay") return;
+        const { ctx, bbox: b } = u; ctx.save(); ctx.beginPath(); ctx.rect(b.left, b.top, b.width, b.height); ctx.clip();
+        ctx.strokeStyle = C.fg; ctx.globalAlpha = period > 30 ? .1 : period > 14 ? .18 : .3; ctx.lineWidth = 1.2 * dpr();
+        for (const d of stat.days) { ctx.beginPath(); let prev = 0; for (const [t, v] of d.glucose) { const c = new Date(t * 1000), x = u.valToPos(base + c.getHours() * 3600 + c.getMinutes() * 60, "x", true), y = u.valToPos(v, "y", true); t - prev > 960 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); prev = t } ctx.stroke() }
+        ctx.restore();
+      }],
+      draw: [u => { // name each percentile at the right edge, nudged apart where they crowd
+        if (mode !== "bands" || Q.some(q => q[96] == null)) return;
+        const r = dpr(), { ctx, bbox: b } = u, ys = Q.map(q => u.valToPos(q[96], "y", true)), gap = 14 * r;
+        for (const i of [1, 0]) ys[i] = Math.max(ys[i], ys[i + 1] + gap); for (const i of [3, 4]) ys[i] = Math.min(ys[i], ys[i - 1] - gap);
+        const over = Math.max(0, ys[0] - (b.top + b.height - 6 * r));
+        ctx.save(); ctx.font = `${12.5 * r}px ${FONT}`; ctx.fillStyle = C.mute; ctx.textBaseline = "middle"; ctx.textAlign = "left";
+        ys.forEach((y, i) => ctx.fillText(names[i], b.left + b.width + 6 * r, y - over)); ctx.restore();
+      }],
+      setCursor: [u => { const i = u.cursor.idx, on = u.cursor.left >= 0 && i != null && Q[2][i] != null, s = t => el("span", {}, t);
+        $("agpReadout").replaceChildren(...(on ? [`${gl(Q[2][i])} ${unitName()}`, s(`median at ${clock(X[i])}`), before && before[i] != null ? s(`${gl(before[i])} before`) : s(`half between ${gl(Q[1][i])} and ${gl(Q[3][i])}`)] : [""])) }],
+    },
+  }, mode === "bands" ? [X, ...Q] : [X, before || X.map(() => null), Q[2]], box);
+  arrowKeys(box, u);
+  const touch = e => { if (e.pointerType !== "mouse") setX(u, e.clientX - u.over.getBoundingClientRect().left) };
+  u.over.addEventListener("pointerdown", touch); u.over.addEventListener("pointermove", touch);
+}
+
+/* ---------- views: #now, #2026-12-27, #days, #stats ---------- */
+let view;
+function route() {
+  const h = location.hash.slice(1), m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(h);
+  view = h === "days" || h === "stats" ? h : "now";
+  for (const v of ["now", "days", "stats"]) $("view-" + v).hidden = v !== view;
+  for (const a of document.querySelectorAll("[data-nav]")) a.dataset.nav === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
+  if (view === "days") return showDays();
+  if (view === "stats") return showStats();
+  loadNow();
+  const d = m && new Date(+m[1], m[2] - 1, +m[3]);
+  if (d && d < midnight()) showDate(d); else { hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12); goNow() }
+}
+const redraw = () => { if (view === "now") { drawNow(); drawWindow() } else if (view === "days") drawDays(); else drawStats() };
+const choose = (id, fn) => $(id).addEventListener("click", e => { const v = e.target.dataset.v; if (v) fn(v) });
+choose("units", v => { units = v; store.set("units", v); press("units", v); redraw() });
+choose("hours", v => { const end = win.to; hours = +v; store.set("hours", v); if (!live) win = { from: end - hours * 3600, to: end }; loadChart() });
+choose("period", v => { period = +v; store.set("period", v); showStats() });
+choose("agpMode", v => { mode = v; drawAgp() });
+$("prev").addEventListener("click", () => shift(-1));
+$("next").addEventListener("click", () => shift(1));
+$("toNow").addEventListener("click", goNow);
+$("date").addEventListener("click", e => { try { e.target.showPicker() } catch {} });
+$("date").addEventListener("change", e => { const [y, m, d] = e.target.value.split("-"); if (y > 1999) { const day = new Date(y, m - 1, d); if (day < midnight()) showDate(day); else goNow() } });
+$("log").addEventListener("toggle", () => { if ($("log").open) drawLog() });
+$("more").addEventListener("click", () => { daysShown += 12; showDays() });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw() });
+let lastW = innerWidth, timer;
+addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
+addEventListener("hashchange", () => { scrollTo(0, 0); route() });
+const tick = () => { if (view !== "now" || document.hidden) return; loadNow(); if (live && !panning) loadChart() };
+setInterval(tick, 30000); document.addEventListener("visibilitychange", tick); // fresh as soon as the phone is unlocked
+
+$("sampleNote").hidden = !window.SAMPLE;
+press("units", units); readColors(); route();
+})();

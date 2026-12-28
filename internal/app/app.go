@@ -68,6 +68,7 @@ func New(cfg Config) http.Handler {
 	// "/{$}" matches only "/" itself; a plain "/" pattern would match every path.
 	mux.HandleFunc("GET /{$}", p.home)
 	mux.HandleFunc("GET /data", p.data)
+	mux.HandleFunc("GET /status", p.statusAnswer)
 	mux.HandleFunc("GET /settings", p.settings)
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
@@ -94,11 +95,21 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 	})
 }
 
+// home is the page design (web/templates/home.html, web/static/sucrose.js).
+// The range limits travel on its <body>, so every view uses the setting.
 func (p *pages) home(w http.ResponseWriter, r *http.Request) {
-	render(w, http.StatusOK, "home.html", map[string]string{
-		"User": p.User(r),
-		"Now":  p.Now().Format("2006-01-02 15:04:05 MST"),
-	})
+	ranges := store.DefaultRanges
+	if p.Data != nil {
+		var err error
+		if ranges, err = p.Data.Ranges(); err != nil {
+			internalError(w, err)
+			return
+		}
+	}
+	render(w, http.StatusOK, "home.html", struct {
+		User, Now string
+		Ranges    store.Ranges
+	}{p.User(r), p.Now().Format("2006-01-02 15:04:05 MST"), ranges})
 }
 
 // render executes a template into a buffer first, so a template error becomes a
@@ -130,6 +141,7 @@ type staticFile struct {
 var staticTypes = map[string]string{
 	".js":  "text/javascript; charset=utf-8",
 	".css": "text/css; charset=utf-8",
+	".svg": "image/svg+xml",
 	".txt": "text/plain; charset=utf-8",
 }
 

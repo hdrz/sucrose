@@ -24,20 +24,19 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	apiSend(t, "POST", base+"/api/v3/treatments", jwt,
 		`{"date":`+date+`,"utcOffset":0,"app":"AAPS","eventType":"Meal Bolus","carbs":45,"insulin":4.5}`)
 
-	req, _ := http.NewRequest("GET", base+"/data?hours=3", nil)
+	from := strconv.FormatInt(time.Now().Add(-3*time.Hour).Unix(), 10)
+	to := strconv.FormatInt(time.Now().Unix()+60, 10)
+	req, _ := http.NewRequest("GET", base+"/data?from="+from+"&to="+to, nil)
 	req.SetBasicAuth("alice", "secret1")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
-	var d struct {
-		Glucose struct{ V []float64 }
-		Carbs   struct{ G []float64 }
-		Current struct{ V float64 }
-	}
+	var d struct{ Glucose, Carbs, Bolus, SMB [][2]float64 }
 	json.NewDecoder(resp.Body).Decode(&d)
 	resp.Body.Close()
-	if resp.StatusCode != 200 || len(d.Glucose.V) != 1 || d.Glucose.V[0] != 123 || d.Current.V != 123 || len(d.Carbs.G) != 1 {
+	if resp.StatusCode != 200 || len(d.Glucose) != 1 || d.Glucose[0][1] != 123 || len(d.Carbs) != 1 || d.Carbs[0][1] != 45 ||
+		len(d.Bolus) != 1 || d.Bolus[0][1] != 4.5 {
 		t.Errorf("/data: %d %+v", resp.StatusCode, d)
 	}
 
@@ -55,12 +54,13 @@ func TestThePageShowsTheUpload(t *testing.T) {
 	if resp.StatusCode != 303 {
 		t.Fatalf("save settings: %d", resp.StatusCode)
 	}
-	req, _ = http.NewRequest("GET", base+"/data?hours=3", nil)
+	// The page carries the new limits.
+	req, _ = http.NewRequest("GET", base+"/", nil)
 	req.SetBasicAuth("alice", "secret1")
 	resp, _ = http.DefaultClient.Do(req)
 	b, _ := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if !strings.Contains(string(b), `"ranges":{"veryLow":55,"low":72,"high":160,"veryHigh":240}`) {
+	if !strings.Contains(string(b), `data-very-low="55" data-low="72" data-high="160" data-very-high="240"`) {
 		t.Errorf("ranges after save: %s", b)
 	}
 }
