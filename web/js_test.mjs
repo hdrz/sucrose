@@ -1,6 +1,6 @@
 // Tests for the pure parts of the page scripts. Run: node --test web/js_test.mjs
 // The scripts are loaded into a context without a page, where they only hand
-// over their pure functions (sucroseLib, sucroseSettings).
+// over their pure functions (sucroseLib).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -12,10 +12,9 @@ function load(file) {
   return context;
 }
 const lib = load("./static/sucrose.js").sucroseLib;
-const settings = load("./static/settings.js").sucroseSettings;
 
 test("ranges default to the consensus limits; 180 is in range, 250 is high", () => {
-  assert.deepEqual({ ...lib.LIM }, { vlow: 54, low: 70, high: 180, vhigh: 250 });
+  assert.deepEqual({ ...lib.LIM }, { vlow: 54, low: 70, target: 100, high: 180, vhigh: 250 });
   const cases = [[53, "very-low"], [54, "low"], [69, "low"], [70, "target"], [180, "target"],
     [181, "high"], [250, "high"], [251, "very-high"]];
   for (const [v, want] of cases) assert.equal(lib.level(v), want, String(v));
@@ -53,11 +52,4 @@ test("trend from the last 15 minutes: 1, 2, 3 mg/dL per minute are the steps", (
   assert.equal(lib.trendOf(two(-2.5)), "SingleDown");
   assert.equal(lib.trendOf(two(3.5)), "DoubleUp");
   assert.equal(lib.trendOf([[0, 100], [300, 105]]), null); // no reading 15 minutes back
-});
-
-test("settings show mmol/L with one decimal", () => {
-  assert.equal(settings.toMmol(54), "3.0");
-  assert.equal(settings.toMmol(70), "3.9");
-  assert.equal(settings.toMmol(180), "10.0");
-  assert.equal(settings.toMmol(250), "13.9");
 });

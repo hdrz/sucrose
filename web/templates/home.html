@@ -9,7 +9,7 @@
 <script src="/static/uPlot.iife.min.js" defer></script>
 <script src="/static/sucrose.js" defer></script>
 </head>
-<body data-very-low="{{.Ranges.VeryLow}}" data-low="{{.Ranges.Low}}" data-high="{{.Ranges.High}}" data-very-high="{{.Ranges.VeryHigh}}">
+<body>
 
 <div class="wrap top">
   <b>sucrose</b>
@@ -17,6 +17,7 @@
     <a href="#now" data-nav="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c4 0 4-8 8-8s4 11 10 7"/></svg>Now</a>
     <a href="#days" data-nav="days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Days</a>
     <a href="#stats" data-nav="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Statistics</a>
+    <a href="/admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>Admin</a>
   </nav>
   <div class="seg" id="units" role="group" aria-label="Glucose units">
     <button data-v="mgdl">mg/dL</button><button data-v="mmol">mmol/L</button>
@@ -69,7 +70,7 @@
 
   <section class="block">
     <h2>Time in ranges</h2>
-    <p class="note">Goals are the international consensus targets for most adults with type 1 or type 2 diabetes. Yours may differ.</p>
+    <p class="note" id="goalNote"></p>
     <div class="tir big" id="statTir" role="img"></div>
     <table class="range"><thead><tr><th>Range</th><th class="num">Share</th><th class="num">Per day</th><th class="num">Goal</th></tr></thead><tbody id="rangeRows"></tbody></table>
   </section>
@@ -107,6 +108,6 @@
 </main>
 
 <footer class="wrap"><span id="sampleNote" hidden>You are looking at simulated sample data. </span>Check your pump or CGM app before acting on a number.
-<p class="foot"><a class="btn" href="/settings">Settings</a> <span class="sub">logged in as {{.User}} · server time {{.Now}}</span></p></footer>
+<p class="foot"><span class="sub">logged in as {{.User}} · server time {{.Now}}</span></p></footer>
 </body>
 </html>
