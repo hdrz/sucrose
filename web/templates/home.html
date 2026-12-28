@@ -4,10 +4,42 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>sucrose</title>
+<link rel="stylesheet" href="/static/uPlot.min.css">
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/uPlot.iife.min.js" defer></script>
+<script src="/static/app.js" defer></script>
 </head>
-<body>
-<h1>sucrose</h1>
-<p>Logged in as {{.User}}.</p>
-<p>Server time: {{.Now}}</p>
+<body data-page="home">
+<header class="top">
+  <div id="current" class="current" aria-live="polite">
+    <span id="bg" class="bg">–</span>
+    <span id="arrow" class="arrow"></span>
+    <span id="delta" class="delta"></span>
+    <span class="meta"><span id="unitlabel"></span> · <span id="age"></span></span>
+  </div>
+  <nav class="controls" aria-label="Time range and unit">
+    <button type="button" data-hours="3">3 h</button>
+    <button type="button" data-hours="6">6 h</button>
+    <button type="button" data-hours="12">12 h</button>
+    <button type="button" data-hours="24">24 h</button>
+    <button type="button" data-hours="48">48 h</button>
+    <button type="button" data-hours="168">7 d</button>
+    <button type="button" id="unit" title="Switch the unit">mg/dL</button>
+  </nav>
+</header>
+<main>
+  <p id="error" class="error" role="alert"></p>
+  <noscript><p>This page needs JavaScript.</p></noscript>
+  <div id="chart" class="chart"></div>
+  <dl id="status" class="status">
+    <div><dt>IOB</dt><dd id="iob">–</dd></div>
+    <div><dt>COB</dt><dd id="cob">–</dd></div>
+    <div><dt>Last loop</dt><dd id="loop">–</dd></div>
+    <div><dt>Reservoir</dt><dd id="reservoir">–</dd></div>
+    <div><dt>Pump battery</dt><dd id="pumpbat">–</dd></div>
+    <div><dt>Phone battery</dt><dd id="phonebat">–</dd></div>
+  </dl>
+</main>
+<footer>sucrose · logged in as {{.User}} · <a href="/settings">Settings</a> · server time {{.Now}}</footer>
 </body>
 </html>

@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>sucrose · settings</title>
+<link rel="stylesheet" href="/static/app.css">
+<script src="/static/app.js" defer></script>
+</head>
+<body data-page="settings">
+<h1>Settings</h1>
+<h2>Glucose ranges</h2>
+<p>The limits for the colours on the graph and for the statistics. The same for every
+browser. Values in <span class="unitname">mg/dL</span>.</p>
+{{if .Saved}}<p class="saved" role="status">Saved.</p>{{end}}
+{{if .Error}}<p class="error" role="alert">{{.Error}}</p>{{end}}
+<form class="ranges" method="post" action="/settings">
+  <input type="hidden" name="unit" value="mgdl">
+  <label for="veryLow">Very low below</label>
+  <input id="veryLow" name="veryLow" type="number" step="1" required value="{{.Ranges.VeryLow}}" data-mgdl="{{.Ranges.VeryLow}}">
+  <span class="unitname">mg/dL</span>
+  <label for="low">Low below</label>
+  <input id="low" name="low" type="number" step="1" required value="{{.Ranges.Low}}" data-mgdl="{{.Ranges.Low}}">
+  <span class="unitname">mg/dL</span>
+  <label for="high">High above</label>
+  <input id="high" name="high" type="number" step="1" required value="{{.Ranges.High}}" data-mgdl="{{.Ranges.High}}">
+  <span class="unitname">mg/dL</span>
+  <label for="veryHigh">Very high above</label>
+  <input id="veryHigh" name="veryHigh" type="number" step="1" required value="{{.Ranges.VeryHigh}}" data-mgdl="{{.Ranges.VeryHigh}}">
+  <span class="unitname">mg/dL</span>
+  <div class="actions"><button type="submit">Save</button> <a href="/">Back</a></div>
+</form>
+<p>Defaults (2019 international consensus): very low below 54, low below 70, high above
+180, very high above 250 mg/dL.</p>
+</body>
+</html>
