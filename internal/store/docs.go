@@ -48,6 +48,20 @@ func (s *Store) GetDoc(collection, identifier string) (StoredDoc, error) {
 // CreateDoc sets srvModified, srvCreated and subject (if not "") in doc.
 func (s *Store) CreateDoc(collection string, doc map[string]any, subject string,
 	check func(stored map[string]any) error) (SaveResult, error) {
+	return s.saveDoc(collection, doc, subject, "doc.replace", check)
+}
+
+// PutDoc is CreateDoc for PUT: the same insert or replace, but a replacement
+// is audited as doc.update.
+func (s *Store) PutDoc(collection string, doc map[string]any, subject string,
+	check func(stored map[string]any) error) (SaveResult, error) {
+	return s.saveDoc(collection, doc, subject, "doc.update", check)
+}
+
+// saveDoc inserts or replaces doc; replaceAction names the audit row of a
+// replacement.
+func (s *Store) saveDoc(collection string, doc map[string]any, subject, replaceAction string,
+	check func(stored map[string]any) error) (SaveResult, error) {
 
 	identifier, _ := doc["identifier"].(string) // ", _": an identifier that is not a string becomes ""
 	var res SaveResult
@@ -102,7 +116,7 @@ func (s *Store) CreateDoc(collection string, doc map[string]any, subject string,
 		if err != nil {
 			return err
 		}
-		return audit(tx, subject, "doc.replace", collection, identifier, storedJSON, string(b))
+		return audit(tx, subject, replaceAction, collection, identifier, storedJSON, string(b))
 	})
 	return res, err
 }
