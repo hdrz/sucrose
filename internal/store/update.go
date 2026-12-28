@@ -29,13 +29,14 @@ func storedForUpdate(tx *sql.Tx, collection, identifier string) (string, map[str
 }
 
 // rewrite stores doc as the new version of the doc with identifier, with a new
-// srvModified and modifiedBy = who (if not ""), and audits the change.
+// srvModified and modifiedBy = who (if not ""), and audits the change. It
+// returns the new srvModified and the stored JSON.
 func rewrite(tx *sql.Tx, collection, identifier string, doc map[string]any,
-	who, action, before string) (int64, error) {
+	who, action, before string) (SaveResult, error) {
 
 	stamp, err := nextSrvModified(tx, collection)
 	if err != nil {
-		return 0, err
+		return SaveResult{}, err
 	}
 	doc["srvModified"] = stamp
 	if who != "" {
@@ -43,16 +44,16 @@ func rewrite(tx *sql.Tx, collection, identifier string, doc map[string]any,
 	}
 	b, err := json.Marshal(doc)
 	if err != nil {
-		return 0, err
+		return SaveResult{}, err
 	}
 	c := columnsOf(doc)
 	_, err = tx.Exec(`UPDATE docs SET date = ?, created_at = ?, srv_modified = ?, is_valid = ?,
 		type = ?, event_type = ?, doc = ? WHERE collection = ? AND identifier = ?`,
 		c.date, c.createdAt, stamp, c.valid, c.typ, c.eventType, string(b), collection, identifier)
 	if err != nil {
-		return 0, err
+		return SaveResult{}, err
 	}
-	return stamp, audit(tx, who, action, collection, identifier, before, string(b))
+	return SaveResult{SrvModified: stamp, JSON: b}, audit(tx, who, action, collection, identifier, before, string(b))
 }
 
 // PatchDoc sets the top-level fields of patch in the stored doc with this
@@ -78,7 +79,7 @@ func (s *Store) PatchDoc(collection, identifier string, patch map[string]any, wh
 		for k, v := range patch {
 			patched[k] = v
 		}
-		res.SrvModified, err = rewrite(tx, collection, identifier, patched, who, "doc.patch", before)
+		res, err = rewrite(tx, collection, identifier, patched, who, "doc.patch", before)
 		return err
 	})
 	return res, err

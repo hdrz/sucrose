@@ -186,3 +186,19 @@ func TestLastModified(t *testing.T) {
 		t.Errorf("LastModified = %+v, %v", lm, err)
 	}
 }
+
+func TestWritesReturnTheStoredJSON(t *testing.T) {
+	st, _ := openTemp(t)
+	created, _ := st.CreateDoc("treatments", newDoc(t, `{"identifier":"t1","date":1,"carbs":45}`), "phone", allow)
+	patched, _ := st.PatchDoc("treatments", "t1", newDoc(t, `{"carbs":50}`), "phone", allow)
+	put, _ := st.PutDoc("treatments", newDoc(t, `{"identifier":"t1","date":1,"carbs":55}`), "phone", allow)
+	for name, res := range map[string]store.SaveResult{"create": created, "patch": patched, "put": put} {
+		var m map[string]any
+		if err := json.Unmarshal(res.JSON, &m); err != nil || m["identifier"] != "t1" || m["srvModified"] != float64(res.SrvModified) {
+			t.Errorf("%s: JSON %s", name, res.JSON)
+		}
+	}
+	if m, d := stored(t, st, "treatments", "t1"); string(d.JSON) != string(put.JSON) || m["carbs"] != float64(55) {
+		t.Errorf("last write's JSON %s differs from the stored %s", put.JSON, d.JSON)
+	}
+}
