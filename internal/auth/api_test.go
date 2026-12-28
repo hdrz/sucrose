@@ -149,3 +149,40 @@ func TestJWTRejected(t *testing.T) {
 		}
 	}
 }
+
+func TestSHA1Hex(t *testing.T) {
+	// Reference from the shell: echo -n "parent-0123456789abcdef" | sha1sum
+	if got := auth.SHA1Hex("parent-0123456789abcdef"); got != "b98369b4fea43f30c11188120f85fa6d20851ee3" {
+		t.Errorf("SHA1Hex = %q", got)
+	}
+}
+
+func TestSecretEntropyAsNightscout(t *testing.T) {
+	// fast-password-entropy: length × log2(size of the character classes used),
+	// rounded. Classes: a-z 26, A-Z 26, 0-9 10, anything else 33.
+	cases := []struct {
+		secret string
+		bits   int
+	}{
+		{"aaaaaaaaaaaa", 56},  // 12 × log2(26) = 56.4
+		{"aaaaaaaaaaaaa", 61}, // 13 × 4.70
+		{"Aa1aaaaaaaaa", 71},  // 12 × log2(62) = 71.5
+		{"Aa1!aaaaaaaa", 79},  // 12 × log2(95) = 78.8
+		{"123456789012", 40},  // 12 × log2(10) = 39.9
+		{"", 0},
+	}
+	for _, c := range cases {
+		if got := auth.SecretEntropy(c.secret); got != c.bits {
+			t.Errorf("SecretEntropy(%q) = %d, want %d", c.secret, got, c.bits)
+		}
+	}
+}
+
+func TestCheckV1Secret(t *testing.T) {
+	if err := auth.CheckV1Secret("short-11-ch"); err == nil {
+		t.Error("11 characters accepted")
+	}
+	if err := auth.CheckV1Secret("twelve-chars"); err != nil {
+		t.Errorf("12 characters refused: %v", err)
+	}
+}

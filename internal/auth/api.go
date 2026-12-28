@@ -6,14 +6,17 @@ package auth
 import (
 	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha1"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // roles maps each built-in role to its permissions (maintainer, 2026-12-27).
@@ -157,4 +160,64 @@ func VerifyJWT(key []byte, jwt string, now time.Time) (accessToken string, err e
 		return "", ErrBadJWT
 	}
 	return p.AccessToken, nil
+}
+
+// SHA1Hex is the lowercase SHA-1 hex of s: what xDrip+ sends as api-secret for
+// the secret (or access token) in its URL.
+func SHA1Hex(s string) string {
+	sum := sha1.Sum([]byte(s))
+	return hex.EncodeToString(sum[:])
+}
+
+// MinV1SecretLength is Nightscout's minimum API_SECRET length.
+const MinV1SecretLength = 12
+
+// WeakSecretBits: below this, Nightscout warns that the API_SECRET is weak.
+const WeakSecretBits = 60
+
+// CheckV1Secret refuses a v1 secret shorter than MinV1SecretLength characters.
+func CheckV1Secret(secret string) error {
+	if utf8.RuneCountInString(secret) < MinV1SecretLength {
+		return fmt.Errorf("the secret needs at least %d characters", MinV1SecretLength)
+	}
+	return nil
+}
+
+// SecretEntropy estimates the strength of a secret in bits as Nightscout does
+// (the fast-password-entropy package): length × log2 of the size of the
+// character classes it uses (a-z 26, A-Z 26, 0-9 10, anything else 33),
+// rounded.
+func SecretEntropy(secret string) int {
+	var lower, upper, digit, other bool
+	n := 0
+	for _, r := range secret { // range over a string gives runes (characters), not bytes
+		n++
+		switch {
+		case r >= 'a' && r <= 'z':
+			lower = true
+		case r >= 'A' && r <= 'Z':
+			upper = true
+		case r >= '0' && r <= '9':
+			digit = true
+		default:
+			other = true
+		}
+	}
+	pool := 0
+	if lower {
+		pool += 26
+	}
+	if upper {
+		pool += 26
+	}
+	if digit {
+		pool += 10
+	}
+	if other {
+		pool += 33
+	}
+	if pool == 0 {
+		return 0
+	}
+	return int(math.Round(float64(n) * math.Log2(float64(pool))))
 }
