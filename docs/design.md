@@ -412,9 +412,31 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   JavaScript or style attributes); every page, `/data`, `/status` and `/static/` need
   the login; the page writes text only, never HTML.
 
-## Operations
+## Operations (maintainer, 2026-12-28, PR 14)
 
-- Deployment: Caddy in front (`deploy/Caddyfile`), sucrose as a systemd service
-  (`deploy/sucrose.service`). Both samples untested until tried on the real server.
-- Backup: `sucrose backup` (VACUUM INTO, dated file names).
+- Server: a new VPS, Ubuntu, amd64; host name **sucrose.example.org** (A/AAAA
+  records to the VPS), nothing in front of it (no CDN); the provider's firewall allows
+  only 22, 80, 443; SSH keys only; unattended-upgrades. Caddy from its own apt
+  repository does HTTPS (Let's Encrypt) and proxies to the Unix socket.
+- Layout: `/opt/sucrose/sucrose`, `/var/lib/sucrose/sucrose.db`, socket
+  `/run/sucrose/sucrose.sock`; system user `sucrose`, Caddy in its group; every
+  command runs as `sudo -u sucrose …`. `TZ=Europe/Berlin` in the unit (only used for
+  documents sent without `utcOffset`).
+- **Backup**: `sucrose backup -db DB -dir DIR [-keep 14]`: a consistent copy while the
+  server runs (`VACUUM INTO`, compacted), checked with `PRAGMA integrity_check`,
+  named `sucrose-YYYYMMDD-HHMM.db`, the newest 14 kept, folder and files readable by
+  `sucrose` only. Copying them off the server is the owner's job (sucrose makes no
+  outgoing connections). Restore: stop, copy back, start.
+- **Retention**: `sucrose prune -db DB [-devicestatus-days 90] [-deleted-days 90]
+  [-days 0]`: device status older than 90 days, documents marked deleted more than 90
+  days ago, and (with `-days N`, off by default) entries, treatments and device
+  status older than N days are removed. Profiles, food and settings are never
+  removed (small; the newest profile must stay). One audit row per run
+  (`retention.prune`, with the counts and rules), then `PRAGMA optimize`.
+- Both run daily from `sucrose-daily.timer` (03:30; prune, then backup).
+- Updates: build the release, copy the binary, `systemctl restart sucrose`;
+  migrations run at start. Monitoring: systemd restarts on a crash;
+  `/api/v3/version` answers without login for an uptime check.
+- From the first real deployment on (the maintainer says the day), schema changes
+  come only as new numbered migrations (AGENTS.md rule 5). Clean start: no import.
 - Logs: stderr, collected by systemd's journal.
