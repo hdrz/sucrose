@@ -17,8 +17,8 @@ type StoredDoc struct {
 
 // SaveResult says what CreateDoc did.
 type SaveResult struct {
-	Created     bool  // true: inserted; false: replaced the doc with the same identifier
-	SrvModified int64 // the new srvModified, epoch ms
+	Created     bool   // true: inserted; false: replaced the doc with the same identifier
+	SrvModified int64  // the new srvModified, epoch ms
 	JSON        []byte // the document as now stored (for the push to followers)
 }
 
