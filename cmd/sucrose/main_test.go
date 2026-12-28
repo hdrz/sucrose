@@ -274,14 +274,14 @@ func getAs(t *testing.T, url, name, password string) int {
 
 func TestUserAddThenLogIn(t *testing.T) {
 	db := tempDB(t)
-	code, stdout, stderr := runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	code, stdout, stderr := runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
 	if code != 0 || !strings.Contains(stdout, "added") {
 		t.Fatalf("user add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	url := "http://" + s.addr + "/"
-	if got := getAs(t, url, "alice", "secret1"); got != http.StatusOK {
+	if got := getAs(t, url, "alice", "secret-one-1"); got != http.StatusOK {
 		t.Errorf("right password: %d, want 200", got)
 	}
 	if got := getAs(t, url, "alice", "wrong-pw"); got != http.StatusUnauthorized {
@@ -289,42 +289,54 @@ func TestUserAddThenLogIn(t *testing.T) {
 	}
 }
 
+func TestUserAddWarnsOfAWeakPassword(t *testing.T) {
+	code, _, stderr := runWithInput(t, "aaaaaaaaaa\n", "user", "add", "-db", tempDB(t), "alice")
+	if code != 0 || !strings.Contains(stderr, "weak") {
+		t.Errorf("weak password: exit %d, stderr %q; want a warning", code, stderr)
+	}
+	code, _, stderr = runWithInput(t, "Ch0c0late&Sugar\n", "user", "add", "-db", tempDB(t), "alice")
+	if code != 0 || stderr != "" {
+		t.Errorf("strong password: exit %d, stderr %q", code, stderr)
+	}
+}
+
 func TestUserAddRefusesShortPassword(t *testing.T) {
 	code, _, stderr := runWithInput(t, "12345\n", "user", "add", "-db", tempDB(t), "alice")
-	if code != 1 || !strings.Contains(stderr, "6 characters") {
-		t.Errorf("short password: exit %d, stderr %q; want exit 1 mentioning 6 characters", code, stderr)
+	if code != 1 || !strings.Contains(stderr, "10 characters") {
+		t.Errorf("short password: exit %d, stderr %q; want exit 1 mentioning 10 characters", code, stderr)
 	}
 }
 
 func TestUserAddAgainChangesPassword(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
-	code, stdout, _ := runWithInput(t, "secret2\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	code, stdout, _ := runWithInput(t, "secret-two-2\n", "user", "add", "-db", db, "alice")
 	if code != 0 || !strings.Contains(stdout, "password changed") {
 		t.Fatalf("second user add: exit %d, stdout %q; want password changed", code, stdout)
 	}
 
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	url := "http://" + s.addr + "/"
-	if got := getAs(t, url, "alice", "secret1"); got != http.StatusUnauthorized {
+	if got := getAs(t, url, "alice", "secret-one-1"); got != http.StatusUnauthorized {
 		t.Errorf("old password: %d, want 401", got)
 	}
-	if got := getAs(t, url, "alice", "secret2"); got != http.StatusOK {
+	time.Sleep(1100 * time.Millisecond) // the wrong password delays this address by 1 s
+	if got := getAs(t, url, "alice", "secret-two-2"); got != http.StatusOK {
 		t.Errorf("new password: %d, want 200", got)
 	}
 }
 
 func TestUserDelete(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	url := "http://" + s.addr + "/"
-	getAs(t, url, "alice", "secret1") // now in the login cache
+	getAs(t, url, "alice", "secret-one-1") // now in the login cache
 
 	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 0 {
 		t.Fatalf("user delete: exit %d, stderr %q", code, stderr)
 	}
-	if got := getAs(t, url, "alice", "secret1"); got != http.StatusUnauthorized {
+	if got := getAs(t, url, "alice", "secret-one-1"); got != http.StatusUnauthorized {
 		t.Errorf("deleted user on the running server: %d, want 401", got)
 	}
 	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 1 || !strings.Contains(stderr, "not found") {
@@ -336,9 +348,9 @@ func TestServeClosesDatabaseOnSIGTERM(t *testing.T) {
 	// Until the database is closed, changes may sit only in the -wal side file
 	// (docs/LESSONS.md). A clean close checkpoints and removes it.
 	db := tempDB(t)
-	runWithInput(t, "secret1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
-	getAs(t, "http://"+s.addr+"/", "alice", "secret1")
+	getAs(t, "http://"+s.addr+"/", "alice", "secret-one-1")
 
 	if exit := s.stop(t); exit != 0 {
 		t.Fatalf("exit code = %d, want 0", exit)

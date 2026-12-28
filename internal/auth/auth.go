@@ -15,13 +15,13 @@ import (
 	"golang.org/x/crypto/bcrypt"
 )
 
-// MinPasswordLength is the shortest password accepted, in characters.
-// (maintainer, 2026-12-24: start with 6, revisit later.)
-const MinPasswordLength = 6
+// MinPasswordLength is the shortest password accepted, in characters
+// (maintainer, 2026-12-28: 10, with a warning below 60 bits; see SecretEntropy).
+const MinPasswordLength = 10
 
 // ErrPasswordTooShort is returned by HashPassword for a password shorter than
 // MinPasswordLength characters.
-var ErrPasswordTooShort = errors.New("password must have at least 6 characters")
+var ErrPasswordTooShort = errors.New("password must have at least 10 characters")
 
 // HashPassword returns the bcrypt hash of password.
 func HashPassword(password string) (string, error) {

@@ -9,16 +9,16 @@ import (
 	"sucrose/internal/auth"
 )
 
-func TestHashPasswordNeedsSixCharacters(t *testing.T) {
-	if _, err := auth.HashPassword("12345"); !errors.Is(err, auth.ErrPasswordTooShort) {
-		t.Errorf("5 characters: err = %v, want ErrPasswordTooShort", err)
+func TestHashPasswordNeedsTenCharacters(t *testing.T) {
+	if _, err := auth.HashPassword("123456789"); !errors.Is(err, auth.ErrPasswordTooShort) {
+		t.Errorf("9 characters: err = %v, want ErrPasswordTooShort", err)
 	}
-	// Characters, not bytes: six two-byte letters are fine, three are not.
-	if _, err := auth.HashPassword("ééé"); !errors.Is(err, auth.ErrPasswordTooShort) {
-		t.Errorf("3 non-ASCII characters: err = %v, want ErrPasswordTooShort", err)
+	// Characters, not bytes: ten two-byte letters are fine, five are not.
+	if _, err := auth.HashPassword("ééééé"); !errors.Is(err, auth.ErrPasswordTooShort) {
+		t.Errorf("5 non-ASCII characters: err = %v, want ErrPasswordTooShort", err)
 	}
-	if _, err := auth.HashPassword("éééééé"); err != nil {
-		t.Errorf("6 non-ASCII characters: err = %v, want nil", err)
+	if _, err := auth.HashPassword("éééééééééé"); err != nil {
+		t.Errorf("10 non-ASCII characters: err = %v, want nil", err)
 	}
 }
 
@@ -53,14 +53,14 @@ func login(l *auth.Logins, name, password string) string {
 }
 
 func TestLoginsAcceptOnlyTheRightPassword(t *testing.T) {
-	u := users{"alice": mustHash(t, "secret1")}
+	u := users{"alice": mustHash(t, "secret-one-1")}
 	l := auth.NewLogins(u.lookup)
 
 	cases := []struct{ name, password, want string }{
-		{"alice", "secret1", "alice"},
-		{"alice", "secret1", "alice"}, // again: now from the cache
+		{"alice", "secret-one-1", "alice"},
+		{"alice", "secret-one-1", "alice"}, // again: now from the cache
 		{"alice", "wrong-pw", ""},
-		{"bob", "secret1", ""},
+		{"bob", "secret-one-1", ""},
 		{"", "", ""}, // no Authorization header
 	}
 	for _, c := range cases {
@@ -71,35 +71,35 @@ func TestLoginsAcceptOnlyTheRightPassword(t *testing.T) {
 }
 
 func TestLoginsSeePasswordChangeAndDeletionAtOnce(t *testing.T) {
-	u := users{"alice": mustHash(t, "old-pw")}
+	u := users{"alice": mustHash(t, "old-password")}
 	l := auth.NewLogins(u.lookup)
-	if got := login(l, "alice", "old-pw"); got != "alice" {
+	if got := login(l, "alice", "old-password"); got != "alice" {
 		t.Fatalf("first login = %q, want alice", got)
 	}
 
-	u["alice"] = mustHash(t, "new-pw") // as "sucrose user add" would, from another process
-	if got := login(l, "alice", "old-pw"); got != "" {
+	u["alice"] = mustHash(t, "new-password") // as "sucrose user add" would, from another process
+	if got := login(l, "alice", "old-password"); got != "" {
 		t.Errorf("old password after change = %q, want rejected", got)
 	}
-	if got := login(l, "alice", "new-pw"); got != "alice" {
+	if got := login(l, "alice", "new-password"); got != "alice" {
 		t.Errorf("new password = %q, want alice", got)
 	}
 
 	delete(u, "alice")
-	if got := login(l, "alice", "new-pw"); got != "" {
+	if got := login(l, "alice", "new-password"); got != "" {
 		t.Errorf("deleted user = %q, want rejected", got)
 	}
 }
 
 func TestLoginsStillWorkAfterCacheExpiry(t *testing.T) {
-	u := users{"alice": mustHash(t, "secret1")}
+	u := users{"alice": mustHash(t, "secret-one-1")}
 	now := time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
 	l := auth.NewLogins(u.lookup)
 	l.Now = func() time.Time { return now }
 
-	login(l, "alice", "secret1")
+	login(l, "alice", "secret-one-1")
 	now = now.Add(11 * time.Minute)
-	if got := login(l, "alice", "secret1"); got != "alice" {
+	if got := login(l, "alice", "secret-one-1"); got != "alice" {
 		t.Errorf("after expiry = %q, want alice (checked with bcrypt again)", got)
 	}
 }

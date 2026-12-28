@@ -141,6 +141,10 @@ func TestSubjectTokenReplacesTheOldToken(t *testing.T) {
 	if _, code := requestJWT(t, base, old); code != 401 {
 		t.Errorf("old token: %d, want 401", code)
 	}
+	if _, code := requestJWT(t, base, fresh); code != 429 {
+		t.Errorf("new token right after a wrong one: %d, want 429 (the address waits 1 s)", code)
+	}
+	time.Sleep(1100 * time.Millisecond)
 	if _, code := requestJWT(t, base, fresh); code != 200 {
 		t.Errorf("new token: %d, want 200", code)
 	}
