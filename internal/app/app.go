@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"html/template"
 	"io"
 	"io/fs"
@@ -43,6 +42,11 @@ type Config struct {
 
 	// Guard delays an address after failed logins; nil for none.
 	Guard *guard.Throttle
+
+	// Known tells whether a request's credentials are already known to be
+	// right (the login cache, or the development user): no guess, so no delay.
+	// nil: none are.
+	Known func(*http.Request) bool
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
@@ -100,26 +104,38 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
-		client := guard.Client(r)
-		if wait := p.Guard.Wait(client); wait > 0 {
-			secs := guard.RetryAfter(wait)
-			h.Set("Retry-After", strconv.Itoa(secs))
-			http.Error(w, fmt.Sprintf("Too many failed logins, try again in %d s.", secs), http.StatusTooManyRequests)
-			return
-		}
-		if p.User(r) == "" {
-			// A name and password that were sent and are wrong count as a failure;
-			// a request without them is just the browser asking for the dialog.
-			if name, _, sent := r.BasicAuth(); sent {
-				wait := p.Guard.Fail(client)
-				log.Printf("auth: failed web login from %s for user %q (next try in %s)", client, guard.Shorten(name), wait)
-			}
-			// Ask the browser to show its login dialog.
+		// Ask the browser to show its login dialog, with why.
+		challenge := func(text string) {
 			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)
-			http.Error(w, "login required", http.StatusUnauthorized)
+			http.Error(w, text, http.StatusUnauthorized)
+		}
+		if p.Known != nil && p.Known(r) { // verified recently: no guess (the page's parallel loads)
+			next.ServeHTTP(w, r)
 			return
 		}
-		p.Guard.Succeed(client)
+		// Only a name and password that were sent are an attempt; a request
+		// without them is the browser asking for the dialog.
+		name, _, sent := r.BasicAuth()
+		key := guard.WebKey(guard.Client(r))
+		if sent {
+			if ok, wait := p.Guard.Begin(key); !ok {
+				// 401 with the dialog, not 429: the browser asks again once the wait is over.
+				h.Set("Retry-After", strconv.Itoa(guard.RetryAfter(wait)))
+				challenge(guard.TooManyText(wait) + ".")
+				return
+			}
+		}
+		user := p.User(r)
+		if sent && user == "" {
+			wait := p.Guard.Fail(key)
+			log.Printf("auth: failed web login from %s for user %q (next try in %s)", guard.Client(r), guard.Shorten(name), wait)
+		} else if sent {
+			p.Guard.Done(key)
+		}
+		if user == "" {
+			challenge("login required")
+			return
+		}
 		next.ServeHTTP(w, r)
 	})
 }
