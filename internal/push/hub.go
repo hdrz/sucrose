@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
 	"sucrose/internal/store"
 )
 
@@ -39,6 +40,9 @@ type Config struct {
 
 	// Now returns the current time; nil means time.Now.
 	Now func() time.Time
+
+	// Guard delays an address after wrong tokens in subscribe; nil for none.
+	Guard *guard.Throttle
 }
 
 const (
@@ -95,6 +99,7 @@ const (
 // session is one Engine.IO connection. Its fields are guarded by Hub.mu.
 type session struct {
 	sid       string
+	client    string // the address it came from (guard.Client), for the failed-login delay
 	transport transport
 	created   time.Time
 	lastSeen  time.Time // last request of a polling client
@@ -120,13 +125,13 @@ func newID() string {
 }
 
 // newSessionLocked creates a session, or returns nil when there are too many.
-func (h *Hub) newSessionLocked(t transport) *session {
+func (h *Hub) newSessionLocked(t transport, client string) *session {
 	if h.closed || len(h.sessions) >= h.cfg.MaxSessions {
 		return nil
 	}
 	now := h.cfg.Now()
 	s := &session{
-		sid: newID(), transport: t, created: now, lastSeen: now, lastPing: now,
+		sid: newID(), client: client, transport: t, created: now, lastSeen: now, lastPing: now,
 		wake: make(chan struct{}, 1), cols: map[string]bool{},
 	}
 	h.sessions[s.sid] = s

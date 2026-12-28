@@ -15,6 +15,7 @@ import (
 	"github.com/coder/websocket"
 
 	"sucrose/internal/auth"
+	"sucrose/internal/guard"
 	"sucrose/internal/push"
 	"sucrose/internal/store"
 )
@@ -622,5 +623,23 @@ func TestWaitReturnsOnceWebsocketsHaveEnded(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Error("Wait did not return after Close")
+	}
+}
+
+func TestAWrongTokenDelaysTheAddress(t *testing.T) {
+	subs := &subjects{m: map[string]store.Subject{auth.TokenHash(phoneToken): {Name: "phone", Role: "uploader"}}}
+	th := guard.NewThrottle(nil)
+	hub := push.New(push.Config{Subject: subs.byHash, Guard: th})
+	srv := httptest.NewServer(guard.Middleware(hub, false))
+	t.Cleanup(func() { hub.Close(); srv.Close() })
+	f := fixture{hub, srv, subs}
+
+	cl, _ := f.handshake(t)
+	if got := cl.subscribed("wrong-0000000000000000", `["entries"]`); !strings.Contains(got, `"Missing or bad accessToken"`) {
+		t.Errorf("wrong token: %s", got)
+	}
+	cl2, _ := f.handshake(t)
+	if got := cl2.subscribed(phoneToken, `["entries"]`); !strings.Contains(got, "Too many failed logins, try again in 1 s") {
+		t.Errorf("right token while delayed: %s", got)
 	}
 }
