@@ -111,6 +111,7 @@ func (a *api) update(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, err)
 		return
 	}
+	a.publishSaved(col, res)
 
 	setLastModified(w, res.SrvModified)
 	if res.Created {
@@ -161,6 +162,7 @@ func (a *api) patch(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, err)
 		return
 	}
+	a.publish("update", col, res.JSON, "") // the merged document, as Nightscout
 	setLastModified(w, res.SrvModified)
 	writeJSON(w, http.StatusOK, map[string]int{"status": http.StatusOK})
 }
@@ -195,6 +197,7 @@ func (a *api) remove(w http.ResponseWriter, r *http.Request) {
 		writeDocError(w, err)
 		return
 	}
+	a.publish("delete", col, nil, identifier)
 	writeJSON(w, http.StatusOK, map[string]int{"status": http.StatusOK})
 }
 

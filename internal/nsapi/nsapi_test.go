@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -37,8 +38,29 @@ func (s subjects) byHash(hash string) (store.Subject, error) {
 	return sub, nil
 }
 
+// pushed records the changes the API hands to the push hub.
+type pushed struct {
+	mu     sync.Mutex
+	events []string // "event collection identifier"
+}
+
+func (p *pushed) Publish(event, collection string, doc []byte, identifier string) {
+	if doc != nil {
+		var m map[string]any
+		json.Unmarshal(doc, &m)
+		identifier, _ = m["identifier"].(string)
+	}
+	p.mu.Lock()
+	p.events = append(p.events, event+" "+collection+" "+identifier)
+	p.mu.Unlock()
+}
+
+// lastPush is set by newAPI to the recorder of the newest API.
+var lastPush *pushed
+
 func newAPI(t *testing.T) (http.Handler, subjects) {
 	t.Helper()
+	lastPush = &pushed{}
 	subs := subjects{
 		auth.TokenHash(uploaderToken): {Name: "phone", Role: "uploader"},
 		auth.TokenHash(followerToken): {Name: "xdrip", Role: "follower"},
@@ -57,6 +79,7 @@ func newAPI(t *testing.T) (http.Handler, subjects) {
 		SubjectBySHA1:  bySHA1.byHash,
 		V1Secret:       func() (string, bool, error) { return auth.SHA1Hex(v1Secret), true, nil },
 		Docs:           st,
+		Push:           lastPush,
 		JWTKey:         key,
 		Now:            func() time.Time { return now },
 		StorageVersion: "3.51.0",

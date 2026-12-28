@@ -29,6 +29,7 @@ import (
 	"sucrose/internal/app"
 	"sucrose/internal/auth"
 	"sucrose/internal/nsapi"
+	"sucrose/internal/push"
 	"sucrose/internal/store"
 )
 
@@ -123,14 +124,19 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(stderr, "sucrose: WARNING: -dev-user %s: every request is logged in, for development only\n", *devUser)
 		user = func(*http.Request) string { return *devUser }
 	}
-	// One handler for everything: /api/… goes to the Nightscout API, the rest to
-	// the web pages. The longest matching pattern wins.
+	// The push hub: followers' sockets at /socket.io/, fed by every API write.
+	hub := push.New(push.Config{Subject: st.SubjectByTokenHash})
+
+	// One handler for everything: /api/… goes to the Nightscout API, /socket.io/
+	// to the push hub, the rest to the web pages. The longest matching pattern wins.
 	mux := http.NewServeMux()
+	mux.Handle("/socket.io/", hub)
 	mux.Handle("/api/", nsapi.New(nsapi.Config{
 		Subject:        st.SubjectByTokenHash,
 		SubjectBySHA1:  st.SubjectByTokenSHA1,
 		V1Secret:       st.V1Secret,
 		Docs:           st,
+		Push:           hub,
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
 	}))
@@ -157,7 +163,10 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	case <-ctx.Done():
 	}
 
-	// Stop accepting, let running requests finish (at most 5 s), then return.
+	// Close the sockets first: a waiting long-poll would hold Shutdown up for
+	// up to 25 s. Then stop accepting, let running requests finish (at most
+	// 5 s), and return.
+	hub.Close()
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	if err := srv.Shutdown(shutdownCtx); err != nil {
@@ -168,6 +177,9 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1
 	}
+	// Shutdown does not wait for websockets (they are taken over from the
+	// HTTP server); wait for their handlers before the database is closed.
+	hub.Wait()
 	return 0
 }
 

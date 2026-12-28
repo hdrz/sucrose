@@ -39,6 +39,9 @@ type Config struct {
 	// is set.
 	V1Secret func() (string, bool, error)
 
+	// Push gets every committed change, for the followers' sockets; nil for none.
+	Push Pusher
+
 	// Docs stores and reads the documents.
 	Docs Docs
 
@@ -50,6 +53,19 @@ type Config struct {
 
 	// StorageVersion is reported by /version, e.g. the SQLite version.
 	StorageVersion string
+}
+
+// Pusher sends changes to subscribed sockets (*push.Hub). event is "create",
+// "update" or "delete"; doc is the stored JSON (nil for delete).
+type Pusher interface {
+	Publish(event, collection string, doc []byte, identifier string)
+}
+
+// publish hands a committed change to the Pusher, if there is one.
+func (a *api) publish(event, collection string, doc []byte, identifier string) {
+	if a.Push != nil {
+		a.Push.Publish(event, collection, doc, identifier)
+	}
 }
 
 // api holds the configuration; its methods are the handlers.
