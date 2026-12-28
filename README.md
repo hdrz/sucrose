@@ -52,6 +52,15 @@ AAPS and xDrip+ log in with an access token. Give each device its own subject:
 `add` and `token` print the access token (`name-0123456789abcdef`) **once**; sucrose
 keeps only a hash of it. Enter it in AAPS (NSClient v3: URL and access token).
 
+### AAPS as a follower, and client control
+
+Give the follower phone its own subject (`sucrose subject add -db FILE NAME follower`)
+and enter its token in that phone's AAPS (NSClient v3). Followers get every change at
+once over a socket (`/socket.io/`, long-polling upgraded to a websocket; Caddy passes
+both through). To let the follower send commands (client control), pair it with the
+master phone **by PIN** in AAPS. AAPS's QR-code set-up is not supported yet: it needs
+the master to create tokens on the server.
+
 ### xDrip+ as a follower
 
 xDrip+ (Nightscout Follow) uses the older API v1 and puts its credential in the URL:
