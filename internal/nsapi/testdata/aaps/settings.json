@@ -1,0 +1,5 @@
+[
+  {"app":"AAPS","date":1766577600000,"utcOffset":60,"identifier":"aaps_runningConfig","runningConfig":{"pump":"Omnipod Dash","aps":"OpenAPSSMB","version":"3.3.2.1"}},
+  {"app":"AAPS","date":1766577700000,"utcOffset":60,"identifier":"aaps_clientcontrol_cmd_3f2a9c",
+   "envelope":{"v":1,"from":"parent-phone","seq":42,"payload":"eyJhY3Rpb24iOiJib2x1cyIsImluc3VsaW4iOjEuMH0=","sig":"q3J0c2lnbmF0dXJlLWV4YW1wbGU="}}
+]

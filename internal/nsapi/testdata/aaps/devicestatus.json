@@ -1,0 +1,9 @@
+[
+  {"app":"AAPS","device":"openaps://samsung SM-G970F","date":1766577610000,"utcOffset":60,"created_at":"2025-12-24T12:00:10.000Z",
+   "uploaderBattery":87,"isCharging":false,"configuration":{"insulin":5,"insulinConfiguration":{},"sensitivity":2,"aps":"OpenAPSSMB","pump":"Omnipod Dash","version":"3.3.2.1"},
+   "openaps":{"suggested":{"temp":"absolute","bg":123,"tick":"+8","eventualBG":131,"targetBG":100,"insulinReq":0,"deliverAt":"2025-12-24T12:00:05.000Z",
+     "sensitivityRatio":1.0,"predBGs":{"IOB":[123,126,128,129],"ZT":[123,121,119]},"COB":0,"IOB":1.25,"reason":"COB: 0, Dev: 15, BGI: -2.1","timestamp":"2025-12-24T12:00:05.000Z"},
+     "enacted":{"rate":0.85,"duration":30,"received":true,"timestamp":"2025-12-24T12:00:06.000Z"},
+     "iob":{"iob":1.25,"basaliob":-0.05,"activity":0.0123,"time":"2025-12-24T12:00:00.000Z","lastBolusTime":1766577300000}},
+   "pump":{"clock":"2025-12-24T12:00:00.000Z","reservoir":120.5,"battery":{"percent":80},"status":{"status":"normal","timestamp":"2025-12-24T12:00:00.000Z"},"extended":{"ActiveProfile":"Default"}}}
+]

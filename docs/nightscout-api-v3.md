@@ -196,6 +196,18 @@ Source: `NightscoutFoundation/xDrip` – `cgm/nsfollow/NightscoutFollow.java`,
 - Wakes about 10 s after the next expected reading (last reading + sample period + the
   user's lag setting).
 
+## AAPS quirks found in its client (2026-12-28, AAPS master)
+
+Read in AAPS's own contract tests (`core/nssdk/src/jvmTest/.../networking`,
+`NsSdkWireFormatTest`); sucrose keeps Nightscout's behaviour in both cases.
+
+- **Clock skew:** AAPS treats a `401` whose body contains `Date header out of tolerance`
+  as a wrong phone clock (and does not refresh its token). Current Nightscout no longer
+  checks the `Date` header, so neither does sucrose; AAPS never sees that answer.
+- **`lastModified` key for food:** AAPS's `LastModified` model reads the collection
+  times under `foods`, but Nightscout (and sucrose) send `food`. So AAPS always reads 0
+  for food. This looks like an AAPS bug; sucrose sends `food` as Nightscout does.
+
 ## Socket.IO server protocol (what sucrose must speak)
 
 Nightscout uses Socket.IO 4.8 (Engine.IO protocol 4). Websocket transport only:

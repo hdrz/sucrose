@@ -177,6 +177,21 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
 - Audit actions: `doc.update` (PUT replace), `doc.patch`, `doc.delete`, `doc.purge`
   (permanent; before only); a PUT that inserts is a create, not audited.
 
+## AAPS compatibility check (maintainer, 2026-12-28)
+
+- PR 7 adds no endpoints: Nightscout's v3 collections share one code path, and the
+  only per-collection rules (fallback date fields, settings needs admin) are built.
+  Instead a replay test sends AAPS-shaped documents of every collection and treatment
+  type through what AAPS does, and sucrose's answers are checked against AAPS's own
+  contract tests (differences go to the maintainer).
+- Test data is our own, modeled on AAPS's upload code; no AAPS files are copied.
+- Licence: not chosen yet; it should follow Nightscout and AAPS (both AGPL-3.0).
+  Decide before the code is published.
+- AAPS's QR set-up of follower phones creates tokens through
+  `/api/v2/authorization/roles|subjects` and reads them back, which hash-only token
+  storage cannot do. Decided in PR 9 after reading AAPS's pairing code; until then
+  those calls answer `404`.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many

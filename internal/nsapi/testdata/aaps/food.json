@@ -1,0 +1,4 @@
+[
+  {"app":"AAPS","date":1766570000000,"utcOffset":60,"type":"food","name":"Apple","category":"Fruit","subcategory":"Fresh","unit":"pcs",
+   "portion":1.0,"carbs":15,"fat":0,"protein":0,"energy":250,"gi":2,"isValid":true}
+]
