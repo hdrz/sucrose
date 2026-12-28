@@ -221,4 +221,14 @@ func TestUploadThenFollowerReads(t *testing.T) {
 	if code != 200 || result["sgv"] != float64(123) || result["subject"] != "phone" {
 		t.Errorf("follower read: %d %v", code, body)
 	}
+
+	// The search AAPS makes for new glucose values.
+	code, body = apiGet(t, base+"/api/v3/entries?sort=date&date$gt=1766577500000&limit=10&fields=sgv,date", parentJWT)
+	list, _ := body["result"].([]any)
+	if code != 200 || len(list) != 1 {
+		t.Fatalf("follower search: %d %v", code, body)
+	}
+	if got, _ := json.Marshal(list[0]); string(got) != `{"date":1766577600000,"sgv":123}` {
+		t.Errorf("follower search result: %s", got)
+	}
 }

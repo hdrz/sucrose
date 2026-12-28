@@ -134,6 +134,26 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   Date normalisation and validation as Nightscout. JSON only. One object per POST,
   body at most 1 MB.
 
+## v3 search (maintainer, 2026-12-28)
+
+- Filters behave as in Nightscout (MongoDB): a number matches only numbers, text only
+  text, `true`/`false` only booleans; `ne` and `nin` also match documents without the
+  field, the other operators do not. `in`/`nin` values are always text, as in
+  Nightscout (so `sgv$in=100|120` finds nothing when `sgv` is a number).
+- `re` uses Go's regular expression syntax (no lookahead, no backreferences); a
+  broken pattern is `400 Bad filter regex` (Nightscout: `500`).
+- Field names in filters, `sort` and `fields` must be `[A-Za-z0-9_]` parts joined by
+  dots; anything else is `400 Bad field name` (Nightscout accepts any name). Dots
+  reach into nested objects, not into arrays.
+- `filter_parameters` (newer Nightscout, unused by AAPS and xDrip+) is not supported:
+  `400`.
+- Sort order across types as MongoDB (missing/null, numbers, text, objects, arrays,
+  booleans); ties broken by identifier, created_at, date (same direction), then
+  storage order, so `skip` paging is stable.
+- Settings search needs `api:settings:admin` (both roles have it). `fields=a,b`
+  returns only those fields (identifier too only when listed). `limit` 1–1000
+  (default 1000), `skip` ≥ 0; no setting. Deleted documents are never returned.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
@@ -158,6 +178,7 @@ CREATE TABLE docs (
 );
 CREATE INDEX docs_date     ON docs (collection, date);
 CREATE INDEX docs_modified ON docs (collection, srv_modified);
+CREATE INDEX docs_created  ON docs (collection, created_at);
 -- for graphs, computed from the JSON, not stored twice:
 -- sgv, insulin, carbs  REAL GENERATED ALWAYS AS (json_extract(doc, '$.<field>')) VIRTUAL
 ```

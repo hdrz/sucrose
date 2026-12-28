@@ -82,6 +82,12 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 - `limit` default and maximum = `API3_MAX_LIMIT` (1000 by default; more → `400`).
   `skip` for paging.
 - `fields=date,sgv,direction` projection (default `_all`).
+- Values: a number in a string becomes a number, `true`/`false` booleans, `'text'` in
+  single quotes stays text. For `date`, `srvModified`, `srvCreated` a date string
+  becomes ms; for `created_at` any date becomes an ISO string in UTC.
+- `settings` search needs `api:settings:admin`; deleted documents never appear. sucrose
+  differences (field names, regex syntax, `filter_parameters`): `docs/design.md`,
+  "v3 search".
 - Example: last 3 h of CGM data:
   `GET /entries?type=sgv&date$gte=<ms>&sort$desc=date&limit=1000&fields=date,sgv,direction`
 

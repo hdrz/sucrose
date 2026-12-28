@@ -23,6 +23,7 @@ type Docs interface {
 	CreateDoc(collection string, doc map[string]any, subject string,
 		check func(stored map[string]any) error) (store.SaveResult, error)
 	GetDoc(collection, identifier string) (store.StoredDoc, error)
+	SearchDocs(collection string, q store.Search) ([][]byte, error)
 }
 
 // fallbackDateField is, per collection, the field that dates a doc without a
