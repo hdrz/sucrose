@@ -12,13 +12,13 @@ import (
 func TestSubjectAddFindListDelete(t *testing.T) {
 	st, _ := openTemp(t)
 
-	if err := st.AddSubject("phone", "uploader", "hash-1", "cli"); err != nil {
+	if err := st.AddSubject("phone", "uploader", h("hash-1"), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddSubject("xdrip", "follower", "hash-2", "cli"); err != nil {
+	if err := st.AddSubject("xdrip", "follower", h("hash-2"), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.AddSubject("phone", "follower", "hash-3", "cli"); !errors.Is(err, store.ErrExists) {
+	if err := st.AddSubject("phone", "follower", h("hash-3"), "cli"); !errors.Is(err, store.ErrExists) {
 		t.Errorf("adding phone twice: err = %v, want ErrExists", err)
 	}
 
@@ -52,10 +52,10 @@ func TestSubjectAddFindListDelete(t *testing.T) {
 
 func TestSubjectNewTokenReplacesTheOldOne(t *testing.T) {
 	st, _ := openTemp(t)
-	if err := st.AddSubject("phone", "uploader", "old", "cli"); err != nil {
+	if err := st.AddSubject("phone", "uploader", h("old"), "cli"); err != nil {
 		t.Fatal(err)
 	}
-	if err := st.SetSubjectToken("phone", "new", "cli"); err != nil {
+	if err := st.SetSubjectToken("phone", h("new"), "cli"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := st.SubjectByTokenHash("old"); !errors.Is(err, store.ErrNotFound) {
@@ -64,15 +64,15 @@ func TestSubjectNewTokenReplacesTheOldOne(t *testing.T) {
 	if got, err := st.SubjectByTokenHash("new"); err != nil || got.Name != "phone" {
 		t.Errorf("new token hash = %+v, %v", got, err)
 	}
-	if err := st.SetSubjectToken("nobody", "x", "cli"); !errors.Is(err, store.ErrNotFound) {
+	if err := st.SetSubjectToken("nobody", h("x"), "cli"); !errors.Is(err, store.ErrNotFound) {
 		t.Errorf("unknown subject: err = %v, want ErrNotFound", err)
 	}
 }
 
 func TestSubjectChangesAreAuditedWithoutTheTokenHash(t *testing.T) {
 	st, path := openTemp(t)
-	st.AddSubject("phone", "uploader", "secret-hash-1", "cli")
-	st.SetSubjectToken("phone", "secret-hash-2", "cli")
+	st.AddSubject("phone", "uploader", h("secret-hash-1"), "cli")
+	st.SetSubjectToken("phone", h("secret-hash-2"), "cli")
 	st.DeleteSubject("phone", "cli")
 
 	rows := auditRows(t, path)
@@ -117,5 +117,66 @@ func TestKeyIsCreatedOnceAndKept(t *testing.T) {
 	rows := auditRows(t, path)
 	if len(rows) != 1 || rows[0].action != "key.create" || strings.Contains(rows[0].after, "\x01") {
 		t.Errorf("audit rows = %+v, want one key.create without the key", rows)
+	}
+}
+
+// h makes the two token hashes of a test subject: SHA-256 = s, SHA-1 = s + "-sha1".
+func h(s string) store.TokenHashes {
+	return store.TokenHashes{SHA256: s, SHA1: s + "-sha1"}
+}
+
+func TestSubjectBySHA1FollowsTheToken(t *testing.T) {
+	st, _ := openTemp(t)
+	st.AddSubject("parent", "follower", h("old"), "cli")
+	if got, err := st.SubjectByTokenSHA1("old-sha1"); err != nil || got.Name != "parent" || got.Role != "follower" {
+		t.Errorf("by SHA-1: %+v %v", got, err)
+	}
+	st.SetSubjectToken("parent", h("new"), "cli")
+	if _, err := st.SubjectByTokenSHA1("old-sha1"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("old SHA-1 after a new token: %v", err)
+	}
+	if got, err := st.SubjectByTokenSHA1("new-sha1"); err != nil || got.Name != "parent" {
+		t.Errorf("new SHA-1: %+v %v", got, err)
+	}
+	st.DeleteSubject("parent", "cli")
+	if _, err := st.SubjectByTokenSHA1("new-sha1"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("after delete: %v", err)
+	}
+}
+
+func TestV1Secret(t *testing.T) {
+	st, path := openTemp(t)
+	if _, ok, err := st.V1Secret(); ok || err != nil {
+		t.Fatalf("none yet: ok=%v err=%v", ok, err)
+	}
+	if err := st.SetV1Secret("aaaa", "cli"); err != nil {
+		t.Fatal(err)
+	}
+	if err := st.SetV1Secret("bbbb", "cli"); err != nil { // a new one replaces it
+		t.Fatal(err)
+	}
+	if got, ok, err := st.V1Secret(); !ok || err != nil || got != "bbbb" {
+		t.Errorf("V1Secret = %q %v %v", got, ok, err)
+	}
+	if err := st.ClearV1Secret("cli"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, _ := st.V1Secret(); ok {
+		t.Error("still set after clear")
+	}
+	if err := st.ClearV1Secret("cli"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("clear twice: %v", err)
+	}
+
+	rows := auditRows(t, path)
+	actions := []string{}
+	for _, r := range rows {
+		actions = append(actions, r.action)
+		if strings.Contains(r.before+r.after, "aaaa") || strings.Contains(r.before+r.after, "bbbb") {
+			t.Errorf("audit row holds the secret hash: %+v", r)
+		}
+	}
+	if strings.Join(actions, " ") != "secret.set secret.set secret.clear" {
+		t.Errorf("audit actions = %v", actions)
 	}
 }

@@ -90,7 +90,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 		return fail(err)
 	}
 	if action == "add" {
-		err = st.AddSubject(name, fs.Arg(1), auth.TokenHash(token), "cli")
+		err = st.AddSubject(name, fs.Arg(1), tokenHashes(token), "cli")
 		if errors.Is(err, store.ErrExists) {
 			return fail(fmt.Errorf("subject %s already exists (new token: sucrose subject token)", name))
 		}
@@ -99,11 +99,16 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stdout, "subject %s added (%s). Access token, shown only this once:\n", name, fs.Arg(1))
 	} else {
-		if err := st.SetSubjectToken(name, auth.TokenHash(token), "cli"); err != nil {
+		if err := st.SetSubjectToken(name, tokenHashes(token), "cli"); err != nil {
 			return fail(err)
 		}
 		fmt.Fprintf(stdout, "subject %s: new access token (the old one no longer works), shown only this once:\n", name)
 	}
 	fmt.Fprintln(stdout, token)
 	return 0
+}
+
+// tokenHashes are the hashes stored for an access token (never the token).
+func tokenHashes(token string) store.TokenHashes {
+	return store.TokenHashes{SHA256: auth.TokenHash(token), SHA1: auth.SHA1Hex(token)}
 }
