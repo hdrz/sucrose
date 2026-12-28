@@ -139,15 +139,16 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 	subscribed := []string{}
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if s.tokenHash != hash {
+		// Another token: what an earlier one was granted does not carry over.
+		s.cols = map[string]bool{}
+		s.tokenHash, s.subject = "", ""
+	}
 	for _, col := range wanted {
 		if !known(col) {
 			continue // such as AAPS's "foods"
 		}
-		perm := "api:" + col + ":read"
-		if col == "settings" {
-			perm = "api:settings:admin"
-		}
-		if auth.Permitted(perms, perm) {
+		if auth.Permitted(perms, readPermission(col)) {
 			s.cols[col] = true
 			subscribed = append(subscribed, col)
 		}
@@ -155,8 +156,17 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 	if len(subscribed) == 0 {
 		return map[string]any{"success": false, "message": msgUnauthorized}
 	}
-	s.tokenHash, s.subject = hash, sub.Name
+	s.tokenHash, s.subject, s.subscribed = hash, sub.Name, true
 	return map[string]any{"success": true, "collections": subscribed}
+}
+
+// readPermission is what receiving a collection needs; settings may hold
+// secrets, so it needs admin (as Nightscout).
+func readPermission(col string) string {
+	if col == "settings" {
+		return "api:settings:admin"
+	}
+	return "api:" + col + ":read"
 }
 
 func known(col string) bool {

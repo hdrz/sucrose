@@ -17,9 +17,11 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"sync"
 	"time"
 
+	"sucrose/internal/auth"
 	"sucrose/internal/store"
 )
 
@@ -51,6 +53,14 @@ type Hub struct {
 	mu       sync.Mutex // guards everything below and every session's fields
 	sessions map[string]*session
 	closed   bool
+
+	// publishMu lets one Publish run at a time, so two changes reach every
+	// follower in the order their requests published them.
+	publishMu sync.Mutex
+
+	// websockets counts the running websocket handlers; Wait waits for them.
+	// (A WaitGroup is a counter that can be waited on until it is zero.)
+	websockets sync.WaitGroup
 }
 
 // New returns a hub.
@@ -78,7 +88,7 @@ type transport int
 
 const (
 	overPolling   transport = iota
-	overUpgrading           // a websocket probe succeeded; polling still answers until "upgrade"
+	overUpgrading           // a websocket is being probed; polling still answers until "upgrade"
 	overWebsocket
 )
 
@@ -95,10 +105,11 @@ type session struct {
 	wake      chan struct{}
 	closed    bool
 
-	storage   bool            // connected to the /storage namespace
-	cols      map[string]bool // subscribed collections
-	tokenHash string          // the subscriber's token, re-checked before each push
-	subject   string
+	storage    bool            // connected to the /storage namespace
+	cols       map[string]bool // subscribed collections
+	subscribed bool            // subscribed once: the subscribe timeout no longer applies
+	tokenHash  string          // the subscriber's token, re-checked before each push
+	subject    string
 }
 
 // newID returns a random id for a session or socket.
@@ -161,7 +172,7 @@ func (h *Hub) closeLocked(s *session) {
 // due. It returns when it needs to be called again.
 func (h *Hub) checkLocked(s *session, now time.Time) time.Time {
 	c := h.cfg
-	if len(s.cols) == 0 && !now.Before(s.created.Add(c.SubscribeTimeout)) {
+	if !s.subscribed && !now.Before(s.created.Add(c.SubscribeTimeout)) {
 		h.closeLocked(s)
 		return now
 	}
@@ -177,7 +188,7 @@ func (h *Hub) checkLocked(s *session, now time.Time) time.Time {
 	if !s.pingSent.IsZero() {
 		next = s.pingSent.Add(c.PingTimeout)
 	}
-	if len(s.cols) == 0 {
+	if !s.subscribed {
 		if sub := s.created.Add(c.SubscribeTimeout); sub.Before(next) {
 			next = sub
 		}
@@ -199,6 +210,12 @@ func (h *Hub) sweepLocked(now time.Time) {
 	}
 }
 
+// Wait waits until every websocket handler has finished (after Close), so the
+// database can be closed safely.
+func (h *Hub) Wait() {
+	h.websockets.Wait()
+}
+
 // Close ends every session and refuses new ones (on shutdown).
 func (h *Hub) Close() {
 	h.mu.Lock()
@@ -211,8 +228,11 @@ func (h *Hub) Close() {
 
 // Publish sends a change of collection to the sessions subscribed to it.
 // event is "create", "update" or "delete"; doc is the document (create and
-// update) or nil, and identifier is used for delete. A session whose subject
-// was deleted or got a new token is closed instead.
+// update) or nil, and identifier is used for delete. Before sending, each
+// subscriber's token is looked up again: a deleted subject, a replaced token
+// or a role that no longer may read the collection closes the session. A
+// database error does not: the change is sent, as the token was valid when it
+// subscribed.
 func (h *Hub) Publish(event, collection string, doc []byte, identifier string) {
 	var payload any
 	if event == "delete" {
@@ -229,6 +249,9 @@ func (h *Hub) Publish(event, collection string, doc []byte, identifier string) {
 	}
 	packet := "42/storage," + string(b) // Engine.IO message (4) holding a Socket.IO event (2)
 
+	h.publishMu.Lock()
+	defer h.publishMu.Unlock()
+
 	h.mu.Lock()
 	type target struct {
 		s                  *session
@@ -242,16 +265,37 @@ func (h *Hub) Publish(event, collection string, doc []byte, identifier string) {
 	}
 	h.mu.Unlock()
 
-	// The subject check reads the database, so it runs without holding the lock.
+	// The check reads the database, so it runs without holding the lock, once
+	// per token however many sessions share it.
+	valid := map[string]bool{} // tokenHash+subject → may still read collection
 	for _, t := range targets {
-		sub, err := h.cfg.Subject(t.tokenHash)
-		valid := err == nil && sub.Name == t.subject
-		h.mu.Lock()
-		if valid {
+		key := t.tokenHash + " " + t.subject
+		if _, done := valid[key]; !done {
+			valid[key] = h.mayRead(t.tokenHash, t.subject, collection)
+		}
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, t := range targets {
+		if valid[t.tokenHash+" "+t.subject] {
 			h.sendLocked(t.s, packet)
 		} else {
 			h.closeLocked(t.s)
 		}
-		h.mu.Unlock()
 	}
+}
+
+// mayRead tells whether the token still belongs to subject and its role may
+// read collection. Only a missing subject or another answer counts as no; a
+// database error counts as yes (the token was checked at subscribe).
+func (h *Hub) mayRead(tokenHash, subject, collection string) bool {
+	sub, err := h.cfg.Subject(tokenHash)
+	if errors.Is(err, store.ErrNotFound) {
+		return false
+	}
+	if err != nil {
+		return true
+	}
+	perms, _ := auth.RolePermissions(sub.Role)
+	return sub.Name == subject && auth.Permitted(perms, readPermission(collection))
 }

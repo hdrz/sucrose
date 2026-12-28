@@ -3,6 +3,7 @@ package push_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,18 +26,42 @@ const (
 
 // subjects is a fake subject table, safe to change while the hub reads it.
 type subjects struct {
-	mu sync.Mutex
-	m  map[string]store.Subject
+	mu    sync.Mutex
+	m     map[string]store.Subject
+	err   error // when set, every lookup fails with it (a database error)
+	calls int   // lookups made
 }
 
 func (s *subjects) byHash(hash string) (store.Subject, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.calls++
+	if s.err != nil {
+		return store.Subject{}, s.err
+	}
 	sub, ok := s.m[hash]
 	if !ok {
 		return store.Subject{}, store.ErrNotFound
 	}
 	return sub, nil
+}
+
+func (s *subjects) set(token string, sub store.Subject) {
+	s.mu.Lock()
+	s.m[auth.TokenHash(token)] = sub
+	s.mu.Unlock()
+}
+
+func (s *subjects) fail(err error) {
+	s.mu.Lock()
+	s.err = err
+	s.mu.Unlock()
+}
+
+func (s *subjects) lookups() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls
 }
 
 func (s *subjects) remove(token string) {
@@ -426,5 +451,176 @@ func TestCloseEndsWaitingPolls(t *testing.T) {
 	}
 	if code, _ := get(t, f.url("transport=polling")); code != 503 {
 		t.Errorf("handshake after Close: %d", code)
+	}
+}
+
+// upgrade runs AAPS's polling→websocket upgrade on cl and returns the websocket.
+func (f fixture) upgrade(t *testing.T, cl *client) *websocket.Conn {
+	t.Helper()
+	ws, _, err := websocket.Dial(context.Background(), f.wsURL(cl.sid), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ws.CloseNow() })
+	wsWrite(t, ws, "2probe")
+	if got := wsRead(t, ws); got != "3probe" {
+		t.Fatalf("probe answer %q", got)
+	}
+	wsWrite(t, ws, "5")
+	return ws
+}
+
+func (f fixture) wsURL(sid string) string {
+	return "ws" + strings.TrimPrefix(f.url("transport=websocket&sid="+sid), "http")
+}
+
+// wsEvent reads from ws, answering pings, until an event arrives (3 s at most).
+func wsEvent(t *testing.T, ws *websocket.Conn) string {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		got := wsRead(t, ws)
+		if got == "2" {
+			wsWrite(t, ws, "3")
+			continue
+		}
+		return got
+	}
+	t.Fatal("no event over the websocket")
+	return ""
+}
+
+func TestASecondWebsocketForTheSameSessionIsRefused(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(phoneToken, `["entries"]`)
+	f.upgrade(t, cl)
+	if ws, resp, err := websocket.Dial(context.Background(), f.wsURL(cl.sid), nil); err == nil {
+		ws.CloseNow()
+		t.Error("a second websocket with the same sid was accepted")
+	} else if resp == nil || resp.StatusCode != 400 {
+		t.Errorf("second websocket: %v %v", resp, err)
+	}
+}
+
+func TestSubscribingWithAnotherTokenDropsWhatTheFirstWasGranted(t *testing.T) {
+	f := newHub(t, 0)
+	f.subs.set("stranger-0000000000000000", store.Subject{Name: "stranger", Role: "nobody"}) // a role with no permissions
+	cl, _ := f.handshake(t)
+	cl.subscribed(phoneToken, `["settings"]`)
+	cl.send(`42/storage,1["subscribe",{"accessToken":"stranger-0000000000000000","collections":["settings"]}]`)
+	if got := cl.pollFor("43/storage,1"); !strings.Contains(got, `"success":false`) {
+		t.Errorf("second subscribe: %s", got)
+	}
+	f.hub.Publish("create", "settings", []byte(`{"identifier":"secret"}`), "")
+	_, packets := cl.poll()
+	if strings.Contains(strings.Join(packets, " "), "secret") {
+		t.Errorf("the first token's grant carried over: %v", packets)
+	}
+}
+
+func TestARoleThatMayNoLongerReadEndsTheSession(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(parentToken, `["treatments"]`)
+	f.subs.set(parentToken, store.Subject{Name: "parent", Role: "nobody"})
+	f.hub.Publish("create", "treatments", []byte(`{"identifier":"t1"}`), "")
+	code, packets := cl.poll()
+	if strings.Contains(strings.Join(packets, " "), "t1") || (code == 200 && packets[len(packets)-1] != "1") {
+		t.Errorf("after the role changed: %d %v", code, packets)
+	}
+}
+
+func TestADatabaseErrorDoesNotDropFollowers(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(parentToken, `["entries"]`)
+	f.subs.fail(errors.New("database is locked"))
+	f.hub.Publish("create", "entries", []byte(`{"identifier":"e1"}`), "")
+	if got := cl.pollFor("42/storage,"); !strings.Contains(got, `"e1"`) {
+		t.Errorf("event during a database error: %s", got)
+	}
+}
+
+func TestOneLookupPerTokenPerPush(t *testing.T) {
+	f := newHub(t, 0)
+	for i := 0; i < 3; i++ {
+		cl, _ := f.handshake(t)
+		cl.subscribed(parentToken, `["entries"]`)
+	}
+	before := f.subs.lookups()
+	f.hub.Publish("create", "entries", []byte(`{"identifier":"e1"}`), "")
+	if n := f.subs.lookups() - before; n != 1 {
+		t.Errorf("%d lookups for three sessions with one token, want 1", n)
+	}
+}
+
+func TestResubscribingAfterLeavingStorageLaterThanTheTimeout(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(phoneToken, `["entries"]`)
+	end := time.Now().Add(700 * time.Millisecond) // past the 500 ms subscribe timeout
+	for time.Now().Before(end) {
+		code, packets := cl.poll()
+		if code != 200 {
+			t.Fatalf("poll: %d %v", code, packets)
+		}
+		for _, p := range packets {
+			if p == "2" {
+				cl.send("3")
+			}
+		}
+	}
+	cl.send("41/storage,")
+	if got := cl.subscribed(phoneToken, `["entries"]`); !strings.Contains(got, `"success":true`) {
+		t.Errorf("subscribe again: %s", got)
+	}
+}
+
+func TestAPollStillWaitingAfterTheUpgradeLeavesTheEventsToTheWebsocket(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(phoneToken, `["entries"]`)
+
+	ws, _, err := websocket.Dial(context.Background(), f.wsURL(cl.sid), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ws.CloseNow()
+	wsWrite(t, ws, "2probe")
+	wsRead(t, ws) // 3probe
+	cl.poll()     // takes the noop
+	late := make(chan []string)
+	go func() { _, p := cl.poll(); late <- p }() // a GET that starts after the noop
+	time.Sleep(50 * time.Millisecond)
+	wsWrite(t, ws, "5")
+	time.Sleep(50 * time.Millisecond)
+
+	f.hub.Publish("create", "entries", []byte(`{"identifier":"e1"}`), "")
+	if got := wsEvent(t, ws); !strings.Contains(got, `"e1"`) {
+		t.Errorf("websocket got %s", got)
+	}
+	select {
+	case p := <-late:
+		if strings.Contains(strings.Join(p, " "), "e1") {
+			t.Errorf("the stale GET took the event: %v", p)
+		}
+	case <-time.After(2 * time.Second):
+		t.Error("the stale GET did not end")
+	}
+}
+
+func TestWaitReturnsOnceWebsocketsHaveEnded(t *testing.T) {
+	f := newHub(t, 0)
+	cl, _ := f.handshake(t)
+	cl.subscribed(phoneToken, `["entries"]`)
+	f.upgrade(t, cl)
+	f.hub.Close()
+	done := make(chan struct{})
+	go func() { f.hub.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("Wait did not return after Close")
 	}
 }

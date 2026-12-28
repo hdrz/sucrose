@@ -112,6 +112,15 @@ func (h *Hub) poll(w http.ResponseWriter, r *http.Request, s *session) {
 		now := h.cfg.Now()
 		s.lastSeen = now
 		next := h.checkLocked(s, now)
+		if s.transport == overWebsocket {
+			// The upgrade finished while this GET waited: the queue belongs to
+			// the websocket writer now. A noop ends this GET.
+			s.polling = false
+			wakeLocked(s) // pass on a signal this GET may have taken
+			h.mu.Unlock()
+			writeText(w, "6")
+			return
+		}
 		if s.closed {
 			s.polling = false
 			h.mu.Unlock()
@@ -187,6 +196,23 @@ func (h *Hub) handlePacket(s *session, packet string) {
 // serveWebsocket accepts a websocket: a new session (no sid), or the upgrade
 // of a polling session.
 func (h *Hub) serveWebsocket(w http.ResponseWriter, r *http.Request, s *session) {
+	upgrade := s != nil
+	if upgrade {
+		// Only a polling session may be upgraded, and only once: claim it now,
+		// under the lock, so a second websocket with the same sid is refused.
+		h.mu.Lock()
+		claimed := s.transport == overPolling
+		if claimed {
+			s.transport = overUpgrading
+		}
+		h.mu.Unlock()
+		if !claimed {
+			engineError(w, http.StatusBadRequest, 3, "Bad request")
+			return
+		}
+	}
+	h.websockets.Add(1) // Wait (on shutdown) waits for this handler
+	defer h.websockets.Done()
 	if s == nil {
 		h.mu.Lock()
 		s = h.newSessionLocked(overWebsocket)
@@ -208,9 +234,6 @@ func (h *Hub) serveWebsocket(w http.ResponseWriter, r *http.Request, s *session)
 	defer conn.CloseNow()
 	ctx := r.Context()
 
-	h.mu.Lock()
-	upgrade := s.transport == overPolling
-	h.mu.Unlock()
 	if upgrade {
 		if !h.probe(ctx, conn, s) {
 			return
@@ -262,7 +285,6 @@ func (h *Hub) probe(ctx context.Context, conn *websocket.Conn, s *session) bool 
 		return false
 	}
 	h.mu.Lock()
-	s.transport = overUpgrading
 	h.sendLocked(s, "6") // noop: the waiting GET returns, the client stops polling
 	h.mu.Unlock()
 	if read() != "5" {

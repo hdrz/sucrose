@@ -77,6 +77,11 @@ browser ──web login─────────────┘               
   socket not subscribed within 30 s is closed. Dead polling sessions are swept on the
   next request (no timer goroutine); a websocket has one reader and one writer
   goroutine.
+- Order: one Publish at a time, so followers get changes in the order they were
+  published. Two requests changing the same document at the same moment can still
+  publish in the opposite order of their commits (pushing from inside the write
+  transaction would close that gap); AAPS catches up through HISTORY after any
+  reconnect. Noted, not fixed (review, 2026-12-28).
 - `/alarm` (server-side alarms) later; until then a namespace error.
 - Client control: PIN pairing (the follower's token from `sucrose subject add …
   follower`). AAPS's QR set-up (needs `/api/v2/authorization/roles|subjects`) later;
