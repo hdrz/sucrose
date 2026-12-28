@@ -192,6 +192,26 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   storage cannot do. Decided in PR 9 after reading AAPS's pairing code; until then
   those calls answer `404`.
 
+## v1 read subset for xDrip+ (maintainer, 2026-12-28)
+
+- `GET /api/v1/entries`, `/api/v1/treatments`, `/api/v1/devicestatus` (also `.json`);
+  no writes, nothing else.
+- Query: `count`, `find[date][$gt|$gte|$lt|$lte]` (`find[created_at]…` for treatments
+  and devicestatus), `find[type]`; `rr` ignored; any other `find[…]` → `400`.
+- As Nightscout: newest first, deleted documents left out, `count` default 10
+  (treatments 100, or 1000 with a `find`), only the last 4 days without a date
+  filter. `count` is capped at 10000.
+- Each document as stored plus `_id` = its identifier (xDrip+ needs `_id`). JSON only;
+  entries get `Last-Modified` of the newest entry; no `304`.
+- `api-secret` header (SHA-1 hex, exact match, any case) is either the SHA-1 of a
+  subject's access token (that subject's permissions; `subjects.token_sha1`) or the
+  SHA-1 of the v1 secret (read on the v1 endpoints only, not admin as in Nightscout).
+  No header or no match → `401`; a subject without read → `403`. The README
+  recommends a follower token for xDrip+.
+- `sucrose set-secret -db FILE` reads the secret from stdin (≥ 12 characters, warning
+  below 60 bits as Nightscout), stores only its SHA-1 (`keys`), audited;
+  `sucrose clear-secret -db FILE` removes it.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
@@ -222,7 +242,7 @@ CREATE INDEX docs_created  ON docs (collection, created_at);
 ```
 
 Other tables (ordinary columns): `users (name, password_hash)`,
-`subjects (name, token_hash, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
+`subjects (name, token_hash, token_sha1, roles)`, `keys (name, value)` (JWT key, v1 secret hash),
 `audit_log (at, who, action, collection, identifier, before_json, after_json)`.
 
 - Rare filters use `json_extract(doc, ?)`; the field name is validated
