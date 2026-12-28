@@ -148,7 +148,8 @@ Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of S
 - **Branches/PRs**: one roadmap item per branch (`feature/…`, `fix/…`); never commit
   straight to `main` once code work starts. Merge with `--no-ff`. Update
   `.claude/tasks/` and `docs/design.md` when a decision changes.
-- **Local app** (after every change): `CGO_ENABLED=0 go build -trimpath -o sucrose ./cmd/sucrose`.
+- **Local app** (after every change): `CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o sucrose ./cmd/sucrose`
+  (`-s -w` drops the debugger tables: 20 MB → 14 MB; stack traces still work).
 - **Release binaries** (on request only): always build **both**, from the same commit, into `dist/`
   (git-ignored), then update `dist/BUILD.txt` (one line per binary: commit, date,
   branch if not merged) and `dist/SHA256SUMS`:
