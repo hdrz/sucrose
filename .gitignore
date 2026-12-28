@@ -4,3 +4,4 @@
 *.db-shm
 /dist
 /cgi-app-kit.zip
+/sucrose.log
