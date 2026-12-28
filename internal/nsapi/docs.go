@@ -59,7 +59,7 @@ func knownCollection(w http.ResponseWriter, collection string) bool {
 
 // v3Caller authenticates a v3 request and answers 401, 429 (or 500) when that fails.
 func (a *api) v3Caller(w http.ResponseWriter, r *http.Request) (caller, bool) {
-	return a.guarded(w, r, func() (caller, error) { return a.authenticate(r) },
+	return a.guarded(w, r, bearer(r), a.signedByUs(bearer(r)), func() (caller, error) { return a.authenticate(r) },
 		func(e errAuth) { v3Error(w, http.StatusUnauthorized, e.message) })
 }
 

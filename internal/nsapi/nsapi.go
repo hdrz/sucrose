@@ -6,7 +6,6 @@ package nsapi
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log"
 	"net/http"
 	"strconv"
@@ -155,23 +154,32 @@ type errAuth struct {
 
 func (e errAuth) Error() string { return e.message }
 
-// guarded runs an authentication check for the request's address: while the
-// address must wait after failed attempts it answers 429 at once; a wrong
-// credential counts (and is logged without the credential); a success clears
-// the address. refuse answers an errAuth in the endpoint's own form.
-func (a *api) guarded(w http.ResponseWriter, r *http.Request, check func() (caller, error), refuse func(errAuth)) (caller, bool) {
-	client := guard.Client(r)
-	if wait := a.Guard.Wait(client); wait > 0 {
-		tooManyFailures(w, wait)
-		return caller{}, false
+// guarded runs an authentication check for the request's address and the
+// credential's subject (guard.APIKey), unless signed says the credential is a
+// JWT with our own signature: that cannot be a guess, so it is never delayed
+// and never counted. Otherwise: while the key must wait (or another attempt for
+// it is being checked) it answers 429 at once; a wrong credential counts and
+// is logged without the credential; anything else ends the attempt. refuse
+// answers an errAuth in the endpoint's own form.
+func (a *api) guarded(w http.ResponseWriter, r *http.Request, credential string, signed bool,
+	check func() (caller, error), refuse func(errAuth)) (caller, bool) {
+
+	key := guard.APIKey(guard.Client(r), credential)
+	if !signed {
+		if ok, wait := a.Guard.Begin(key); !ok {
+			tooManyFailures(w, wait)
+			return caller{}, false
+		}
 	}
 	c, err := check()
 	var authErr errAuth
-	if errors.As(err, &authErr) { // errors.As: is err an errAuth? If so, copy it into authErr.
-		if authErr.guess {
-			wait := a.Guard.Fail(client)
-			log.Printf("auth: failed API authentication from %s: %s (next try in %s)", client, authErr.message, wait)
-		}
+	if errors.As(err, &authErr) && authErr.guess && !signed { // errors.As: is err an errAuth? If so, copy it into authErr.
+		wait := a.Guard.Fail(key)
+		log.Printf("auth: failed API authentication from %s: %s (next try in %s)", guard.Client(r), authErr.message, wait)
+	} else if !signed {
+		a.Guard.Done(key)
+	}
+	if errors.As(err, &authErr) {
 		refuse(authErr)
 		return caller{}, false
 	}
@@ -179,16 +187,30 @@ func (a *api) guarded(w http.ResponseWriter, r *http.Request, check func() (call
 		internalError(w, err)
 		return caller{}, false
 	}
-	a.Guard.Succeed(client)
 	return c, true
+}
+
+// signedByUs tells whether s is a JWT with our own signature, valid or
+// expired: nobody can guess one.
+func (a *api) signedByUs(s string) bool {
+	_, err := auth.VerifyJWT(a.JWTKey, s, a.Now())
+	return err == nil || errors.Is(err, auth.ErrExpiredJWT)
+}
+
+// bearer returns the JWT of an "Authorization: Bearer" header, or "".
+func bearer(r *http.Request) string {
+	scheme, jwt, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+	if !ok || !strings.EqualFold(scheme, "bearer") {
+		return ""
+	}
+	return jwt
 }
 
 // tooManyFailures answers 429 with Retry-After, in the {status, message} form
 // all API versions use.
 func tooManyFailures(w http.ResponseWriter, wait time.Duration) {
-	secs := guard.RetryAfter(wait)
-	w.Header().Set("Retry-After", strconv.Itoa(secs))
-	v3Error(w, http.StatusTooManyRequests, fmt.Sprintf("Too many failed logins, try again in %d s", secs))
+	w.Header().Set("Retry-After", strconv.Itoa(guard.RetryAfter(wait)))
+	v3Error(w, http.StatusTooManyRequests, guard.TooManyText(wait))
 }
 
 // bySubjectToken looks up the subject that owns accessToken.
@@ -228,7 +250,8 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 	if fromJWT, err := auth.VerifyJWT(a.JWTKey, accessToken, a.Now()); err == nil {
 		accessToken = fromJWT
 	}
-	c, ok := a.guarded(w, r, func() (caller, error) { return a.bySubjectToken(accessToken) },
+	signed := a.signedByUs(r.PathValue("accessToken")) // renewing with our own JWT, even an expired one, is no guess
+	c, ok := a.guarded(w, r, accessToken, signed, func() (caller, error) { return a.bySubjectToken(accessToken) },
 		func(errAuth) { v2Unauthorized(w) })
 	if !ok {
 		return
@@ -246,7 +269,8 @@ func (a *api) requestJWT(w http.ResponseWriter, r *http.Request) {
 // debugCheck: GET /api/v2/authorization/debug/check/{permission} tells whether
 // the caller's JWT has the permission. AAPS asks it for the settings rights.
 func (a *api) debugCheck(w http.ResponseWriter, r *http.Request) {
-	c, ok := a.guarded(w, r, func() (caller, error) { return a.authenticate(r) }, func(errAuth) { v2Unauthorized(w) })
+	c, ok := a.guarded(w, r, bearer(r), a.signedByUs(bearer(r)), func() (caller, error) { return a.authenticate(r) },
+		func(errAuth) { v2Unauthorized(w) })
 	if !ok {
 		return
 	}

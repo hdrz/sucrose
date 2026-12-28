@@ -12,12 +12,17 @@ import (
 	"sucrose/internal/store"
 )
 
+const client = "192.0.2.1" // httptest's address
+
 // guardedAPI is newAPI with a throttle on a clock the test moves.
 func guardedAPI(t *testing.T) (http.Handler, *guard.Throttle, *time.Time) {
 	t.Helper()
 	clock := now
 	th := guard.NewThrottle(func() time.Time { return clock })
-	subs := subjects{auth.TokenHash(uploaderToken): {Name: "phone", Role: "uploader"}}
+	subs := subjects{
+		auth.TokenHash(uploaderToken): {Name: "phone", Role: "uploader"},
+		auth.TokenHash(followerToken): {Name: "xdrip", Role: "follower"},
+	}
 	st, err := store.Open(filepath.Join(t.TempDir(), "sucrose.db"))
 	if err != nil {
 		t.Fatal(err)
@@ -31,39 +36,46 @@ func guardedAPI(t *testing.T) (http.Handler, *guard.Throttle, *time.Time) {
 	return guard.Middleware(h, false), th, &clock
 }
 
-func TestWrongCredentialsAreDelayed(t *testing.T) {
-	h, th, clock := guardedAPI(t)
-	client := "192.0.2.1" // httptest's address
-	counts := func(name string, wantCounted bool, do func() int, wantStatus int) {
-		t.Helper()
-		th.Succeed(client)
-		if got := do(); got != wantStatus {
-			t.Errorf("%s: %d, want %d", name, got, wantStatus)
+func TestWhatCountsAsAGuess(t *testing.T) {
+	expired, _, _ := auth.SignJWT(key, uploaderToken, now.Add(-9*time.Hour))
+	forged, _, _ := auth.SignJWT([]byte("another key"), uploaderToken, now)
+	ghost, _, _ := auth.SignJWT(key, "ghost-0123456789abcdef", now) // our JWT, its subject deleted
+	cases := []struct {
+		name       string
+		path, auth string
+		header     string
+		credential string // what the delay key is made from
+		status     int
+		counted    bool
+	}{
+		{"unknown access token", "/api/v2/authorization/request/phone-ffffffffffffffff", "", "", "phone-ffffffffffffffff", 401, true},
+		{"forged JWT", "/api/v3/status", "Bearer " + forged, "", forged, 401, true},
+		{"garbled JWT", "/api/v3/entries", "Bearer abc.def.ghi", "", "abc.def.ghi", 401, true},
+		{"wrong api-secret", "/api/v1/entries.json", "", "api-secret: " + auth.SHA1Hex("nope"), "", 401, true},
+		{"AAPS's plain Bearer before its first login", "/api/v3/status", "Bearer", "", "", 401, false},
+		{"no credential", "/api/v3/status", "", "", "", 401, false},
+		{"v1 without api-secret", "/api/v1/entries.json", "", "", "", 401, false},
+		{"our expired JWT (renewed next)", "/api/v3/status", "Bearer " + expired, "", expired, 401, false},
+		{"our JWT of a deleted subject", "/api/v3/status", "Bearer " + ghost, "", ghost, 401, false},
+		{"renewing with our expired JWT", "/api/v2/authorization/request/" + expired, "", "", expired, 401, false},
+	}
+	for _, c := range cases {
+		h, th, _ := guardedAPI(t)
+		headers := []string{"Authorization: " + c.auth}
+		if c.header != "" {
+			headers = append(headers, c.header)
 		}
-		if counted := th.Wait(client) > 0; counted != wantCounted {
-			t.Errorf("%s: counted %v, want %v", name, counted, wantCounted)
+		if got := send(t, h, "GET", c.path, "", "", headers...).Code; got != c.status {
+			t.Errorf("%s: %d, want %d", c.name, got, c.status)
+		}
+		if counted := th.Wait(guard.APIKey(client, c.credential)) > 0; counted != c.counted {
+			t.Errorf("%s: counted %v, want %v", c.name, counted, c.counted)
 		}
 	}
-	status := func(path, authorization string, headers ...string) func() int {
-		return func() int {
-			return send(t, h, "GET", path, "", "", append(headers, "Authorization: "+authorization)...).Code
-		}
-	}
-	expired, _, _ := auth.SignJWT(key, uploaderToken, clock.Add(-9*time.Hour))
-	forged, _, _ := auth.SignJWT([]byte("another key"), uploaderToken, *clock)
-
-	counts("unknown access token", true, status("/api/v2/authorization/request/phone-ffffffffffffffff", ""), 401)
-	counts("forged JWT", true, status("/api/v3/status", "Bearer "+forged), 401)
-	counts("garbled JWT", true, status("/api/v3/entries", "Bearer abc.def.ghi"), 401)
-	counts("AAPS's plain Bearer before its first login", false, status("/api/v3/status", "Bearer"), 401)
-	counts("no credential", false, status("/api/v3/status", ""), 401)
-	counts("expired JWT (renewed next)", false, status("/api/v3/status", "Bearer "+expired), 401)
-	counts("wrong api-secret", true, status("/api/v1/entries.json", "", "api-secret: "+auth.SHA1Hex("nope")), 401)
-	counts("v1 without api-secret", false, status("/api/v1/entries.json", ""), 401)
 }
 
 func TestWhileDelayedEvenTheRightTokenWaits(t *testing.T) {
-	h, th, clock := guardedAPI(t)
+	h, _, clock := guardedAPI(t)
 	send(t, h, "GET", "/api/v2/authorization/request/phone-ffffffffffffffff", "", "")
 	w := send(t, h, "GET", "/api/v2/authorization/request/"+uploaderToken, "", "")
 	if w.Code != 429 || w.Header().Get("Retry-After") != "1" || jsonOf(t, w)["message"] != "Too many failed logins, try again in 1 s" {
@@ -73,7 +85,24 @@ func TestWhileDelayedEvenTheRightTokenWaits(t *testing.T) {
 	if w := send(t, h, "GET", "/api/v2/authorization/request/"+uploaderToken, "", ""); w.Code != 200 {
 		t.Errorf("after the delay: %d %s", w.Code, w.Body)
 	}
-	if th.Wait("192.0.2.1") != 0 {
-		t.Error("a success must clear the address")
+}
+
+func TestABrokenFollowerDoesNotBlockTheUploader(t *testing.T) {
+	h, th, _ := guardedAPI(t)
+	jwt := jwtFor(t, h, uploaderToken)
+	for i := 0; i < 5; i++ { // a follower at home with a stale token, polling
+		send(t, h, "GET", "/api/v2/authorization/request/xdrip-ffffffffffffffff", "", "")
+		send(t, h, "GET", "/api/v1/entries.json", "", "", "api-secret: "+auth.SHA1Hex("stale"))
+	}
+	if th.Wait(guard.APIKey(client, "xdrip-ffffffffffffffff")) == 0 {
+		t.Fatal("the follower's guesses were not delayed")
+	}
+	// The uploader on the same address: its JWT is ours (never delayed), and
+	// renewing it with its own token is a different key.
+	if w := send(t, h, "POST", "/api/v3/treatments", jwt, meal); w.Code != 201 {
+		t.Errorf("upload with a JWT: %d %s", w.Code, w.Body)
+	}
+	if w := send(t, h, "GET", "/api/v2/authorization/request/"+uploaderToken, "", ""); w.Code != 200 {
+		t.Errorf("renewing the uploader's JWT: %d %s", w.Code, w.Body)
 	}
 }
