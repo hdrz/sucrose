@@ -16,6 +16,7 @@ import (
 )
 
 const (
+	v1Secret      = "Ch0c0late&Sugar"
 	uploaderToken = "phone-0123456789abcdef"
 	followerToken = "xdrip-fedcba9876543210"
 )
@@ -47,8 +48,14 @@ func newAPI(t *testing.T) (http.Handler, subjects) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
+	bySHA1 := subjects{
+		auth.SHA1Hex(uploaderToken): {Name: "phone", Role: "uploader"},
+		auth.SHA1Hex(followerToken): {Name: "xdrip", Role: "follower"},
+	}
 	h := nsapi.New(nsapi.Config{
 		Subject:        subs.byHash,
+		SubjectBySHA1:  bySHA1.byHash,
+		V1Secret:       func() (string, bool, error) { return auth.SHA1Hex(v1Secret), true, nil },
 		Docs:           st,
 		JWTKey:         key,
 		Now:            func() time.Time { return now },
