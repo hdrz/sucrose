@@ -230,6 +230,33 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   below 60 bits as Nightscout), stores only its SHA-1 (`keys`), audited;
   `sucrose clear-secret -db FILE` removes it.
 
+## Hardening (maintainer, 2026-12-28, PR 13)
+
+Compared with Nightscout first (it is readable by everyone by default, CSP off, and its
+failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
+
+- **Client address**: on the Unix socket (only Caddy can reach it) the last entry of
+  `X-Forwarded-For`; on TCP (development) the connection's address. IPv6 grouped by
+  /64. The same rule decides whether `X-Forwarded-Proto` is believed.
+- **Failed authentication delay**, per address, for the web login, the API (token,
+  JWT, `api-secret`) and the socket subscribe: after each failure the address must wait
+  1, 2, 4 … s, at most 5 min; meanwhile it is answered at once with **429** and
+  `Retry-After` (the server never sleeps). A success clears it; an address quiet for
+  30 min is forgotten. No per-name lock (nobody can lock the owner out). Only a
+  credential that was sent and is wrong counts (AAPS's empty "Bearer" does not).
+- Each failure is logged (time, address, user name or what was tried; never a
+  secret) to standard error, i.e. the systemd journal.
+- Web passwords: at least **10** characters, a warning below 60 bits (as the v1
+  secret). Existing passwords keep working.
+- `robots.txt` (`Disallow: /`, no login) and `X-Robots-Tag: noindex, nofollow` on
+  every answer; `Strict-Transport-Security: max-age=31536000` on answers that came over
+  HTTPS through Caddy.
+- Server: headers within 10 s, at most 16 KB of them; idle connections closed after
+  2 min; no write timeout (long-polls, websockets). No general rate limit (AAPS
+  uploads in bursts); Caddy can add one. No Fossil-style robot defences (nothing is
+  public).
+- `govulncheck` over the module now and before each release.
+
 ## Data model
 
 Documents are **stored whole as JSON** (maintainer, 2026-12-24): clients send many
