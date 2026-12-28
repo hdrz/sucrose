@@ -120,13 +120,16 @@ func serve(args []string, stdout, stderr io.Writer) int {
 
 	// st.UserHash is a method value: the function UserHash bound to this store,
 	// so auth can look users up without knowing about SQLite.
-	user := auth.NewLogins(st.UserHash).User
+	logins := auth.NewLogins(st.UserHash)
+	user, known := logins.User, logins.Known
 	if *devUser != "" {
 		fmt.Fprintf(stderr, "sucrose: WARNING: -dev-user %s: every request is logged in, for development only\n", *devUser)
 		user = func(*http.Request) string { return *devUser }
+		known = func(*http.Request) bool { return true }
 	}
-	// One delay list for every kind of login: a guesser cannot switch from the
-	// web page to the API to start afresh.
+	// One delay list for every kind of login. Its keys keep the web login
+	// (per address) apart from API credentials (per address and subject), so a
+	// phone with a stale token does not lock out the browser or the uploader.
 	throttle := guard.NewThrottle(nil)
 
 	// The push hub: followers' sockets at /socket.io/, fed by every API write.
@@ -146,7 +149,7 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
 	}))
-	mux.Handle("/", app.New(app.Config{User: user, Data: st, Guard: throttle}))
+	mux.Handle("/", app.New(app.Config{User: user, Known: known, Data: st, Guard: throttle}))
 	// Only Caddy can reach the Unix socket, so only there are its headers with
 	// the client's address and scheme believed.
 	trustForwarded := strings.HasPrefix(*addr, "unix:")

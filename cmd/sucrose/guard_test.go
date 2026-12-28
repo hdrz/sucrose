@@ -28,6 +28,7 @@ func through(t *testing.T, client *http.Client, path, clientAddr, proto, user, p
 func TestBehindCaddy(t *testing.T) {
 	db := tempDB(t)
 	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-bob-2\n", "user", "add", "-db", db, "bob")
 	sock := filepath.Join(t.TempDir(), "s.sock")
 	startServe(t, "-db", db, "-addr", "unix:"+sock)
 	c := unixClient(sock)
@@ -43,14 +44,20 @@ func TestBehindCaddy(t *testing.T) {
 	}
 
 	// The delay is per forwarded address: one guesser does not lock out another.
-	if resp := through(t, c, "/", "203.0.113.9", "https", "alice", "wrong-password"); resp.StatusCode != 401 {
+	if resp := through(t, c, "/", "203.0.113.9", "https", "bob", "wrong-password"); resp.StatusCode != 401 {
 		t.Errorf("wrong password: %d", resp.StatusCode)
 	}
-	if resp := through(t, c, "/", "203.0.113.9", "https", "alice", "secret-one-1"); resp.StatusCode != 429 || resp.Header.Get("Retry-After") == "" {
+	// Right after, a password not verified before waits: 401 with the login dialog and Retry-After.
+	if resp := through(t, c, "/", "203.0.113.9", "https", "bob", "secret-bob-2"); resp.StatusCode != 401 ||
+		resp.Header.Get("Retry-After") == "" || resp.Header.Get("WWW-Authenticate") == "" {
 		t.Errorf("same address right after: %d %v", resp.StatusCode, resp.Header)
 	}
-	if resp := through(t, c, "/", "198.51.100.7", "https", "alice", "secret-one-1"); resp.StatusCode != 200 {
+	if resp := through(t, c, "/", "198.51.100.7", "https", "bob", "secret-bob-2"); resp.StatusCode != 200 {
 		t.Errorf("another address: %d", resp.StatusCode)
+	}
+	// A login verified before (in the cache) is no guess: never delayed.
+	if resp := through(t, c, "/", "203.0.113.9", "https", "alice", "secret-one-1"); resp.StatusCode != 200 {
+		t.Errorf("a known login from the delayed address: %d", resp.StatusCode)
 	}
 }
 
