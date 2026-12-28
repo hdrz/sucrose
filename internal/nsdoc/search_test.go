@@ -74,3 +74,16 @@ func TestProject(t *testing.T) {
 		}
 	}
 }
+
+func TestValueText(t *testing.T) {
+	for _, c := range []struct {
+		raw, want string
+	}{{"1.50", "1.5"}, {"120", "120"}, {"true", "true"}, {"sgv|mbg", "sgv|mbg"}, {"'7'", "7"}} {
+		if got := nsdoc.ValueText(nsdoc.FilterValue("x", c.raw)); got != c.want {
+			t.Errorf("ValueText(FilterValue(%q)) = %q, want %q", c.raw, got, c.want)
+		}
+	}
+	if got := nsdoc.ValueText(nsdoc.FilterValue("date", "1766577600")); got != "1766577600000" {
+		t.Errorf("date: %q", got)
+	}
+}

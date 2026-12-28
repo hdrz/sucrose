@@ -124,3 +124,9 @@ func contains(list []string, s string) bool {
 	}
 	return false
 }
+
+// ValueText is JavaScript's String(v) for a value from FilterValue: Nightscout
+// turns in, nin and re values back into text this way (120.0 → "120").
+func ValueText(v any) string {
+	return jsString(v, true)
+}
