@@ -52,6 +52,26 @@ AAPS and xDrip+ log in with an access token. Give each device its own subject:
 `add` and `token` print the access token (`name-0123456789abcdef`) **once**; sucrose
 keeps only a hash of it. Enter it in AAPS (NSClient v3: URL and access token).
 
+### xDrip+ as a follower
+
+xDrip+ (Nightscout Follow) uses the older API v1 and puts its credential in the URL:
+`https://CREDENTIAL@sucrose.example.org/`. Use a **follower token** as the credential:
+it can only read, and you can replace or remove it on its own.
+
+```
+sucrose subject add -db FILE parent_xdrip follower
+# in xDrip+: Nightscout Follow URL = https://parent_xdri-0123456789abcdef@sucrose.example.org/
+```
+
+xDrip+ also works with a v1 secret, like Nightscout's API_SECRET (but it can only read
+in sucrose). The secret is read from stdin, needs at least 12 characters, and a weak
+one gets a warning:
+
+| Command | Effect |
+|---|---|
+| `sucrose set-secret -db FILE` | set or replace the v1 secret (type it, then Enter) |
+| `sucrose clear-secret -db FILE` | remove it |
+
 ## Run (production)
 
 sucrose runs as a systemd service behind Caddy and listens on a Unix socket:
