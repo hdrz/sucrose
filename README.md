@@ -30,6 +30,14 @@ login instead, add a user and leave out `-dev-user`:
 ./sucrose serve -db dev.db -addr 127.0.0.1:8080
 ```
 
+## The web page
+
+`/` shows the daily view: the current glucose with its trend, a graph of the last
+hours (3 h to 7 days) with carbs and boluses, and the loop's status (IOB, COB, pump,
+phone). The unit (mg/dL or mmol/L) and the time range are remembered per browser.
+`/settings` sets the glucose ranges (very low, low, high, very high); they are the
+same for every browser. Every page needs the login.
+
 ## Users
 
 | Command | Effect |

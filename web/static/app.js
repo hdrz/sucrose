@@ -160,7 +160,7 @@
     setText("iob", num(s.iob, 2, " U"));
     setText("cob", num(s.cob, 0, " g"));
     setText("loop", s.loopAt ? ageText(s.loopAt, Date.now()) : "–");
-    setText("reservoir", num(s.reservoir, 0, " U"));
+    setText("reservoir", num(s.reservoir, 1, " U"));
     setText("pumpbat", num(s.pumpBattery, 0, " %"));
     setText("phonebat", num(s.phoneBattery, 0, " %"));
   }
