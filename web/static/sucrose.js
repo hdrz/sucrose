@@ -74,7 +74,7 @@ const quantile = (a, q) => { const i = (a.length - 1) * q, f = Math.floor(i); re
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, profile, LIM }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -351,36 +351,41 @@ function drawDays() {
   }, s, plot)) }
 }
 
-/* ---------- statistics ---------- */
+/* ---------- statistics (computed by the server: GET /stats) ---------- */
+// The Statistics view shows the server's report; only "All days" draws the raw
+// readings, fetched when that mode is chosen. The Now and Days views keep their
+// small figures in the browser (stats() above).
 let period = oneOf([7, 14, 30, 90], +store.get("period"), 14), mode = "bands", stat, agp;
+const zone = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC" } catch { return "UTC" } };
+const ymd = s => { const [y, m, d] = s.split("-"); return new Date(+y, m - 1, +d) };
 async function showStats() {
-  const mine = ++ticket, today = midnight(), first = midnight(today, -period), before = midnight(first, -period);
+  const mine = ++ticket;
   $("statTitle").textContent = `Last ${period} days`; press("period", period);
   try { // whole days only, so today's unfinished numbers don't skew the averages
-    const all = await loadRange(sec(before), sec(today)); if (mine !== ticket) return;
-    stat = { first, last: midnight(today, -1), now: within(all, sec(first), sec(today)), was: within(all, sec(before), sec(first)) };
+    const r = await getJSON(`/stats?days=${period}&tz=${encodeURIComponent(zone())}`); if (mine !== ticket) return;
+    stat = { r, first: ymd(r.first), last: ymd(r.last), ok: r.ok, raw: null };
   } catch (e) { if (mine !== ticket) return; stat = null; $("statBody").hidden = true; $("statNote").textContent = `The statistics could not be loaded. ${e.message}. Reload to try again.`; return }
   drawStats();
 }
 function drawStats() {
   if (!stat) return;
-  const { now, was, first, last } = stat, st = stats(now.glucose), old = stats(was.glucose), short = { month: "short", day: "numeric" };
+  const { r, first, last, ok } = stat, st = r.now, old = r.was, short = { month: "short", day: "numeric" };
   $("statBody").hidden = !st;
   if (!st) { $("statNote").textContent = "No glucose readings in this period."; return }
-  const all = splitDays(now, first, period), n = all.filter(d => d.glucose.length).length, wasN = new Set(was.glucose.map(p => iso(new Date(p[0] * 1000)))).size;
-  const ok = stat.ok = old && wasN >= period * .7, sensor = g => Math.min(100, g.length / (period * 288) * 100);
   const vs = (a, b, f, unit = "") => { if (!ok) return null; const t = f(Math.abs(a - b)); return +t === 0 ? "no change" : `${a > b ? "up" : "down"} ${t}${+t === 1 ? unit.replace("points", "point") : unit}` };
-  const per = (d, k, m) => sum(d[k]) / m, ins = (d, m) => per(d, "bolus", m) + per(d, "smb", m), s = st.share;
+  const s = st.share;
   $("statNote").textContent = `${dateText(first, short)} to ${dateText(last, short)}.` + (ok ? ` Changes compare with the ${period} days before.` : "");
+  const gmi = fig("GMI", st.gmi.toFixed(1) + "%", "", r.gmiOk ? vs(st.gmi, old?.gmi, v => v.toFixed(1)) || "estimate of A1c" : "needs 14 days and 70% sensor wear");
+  if (!r.gmiOk) gmi.classList.add("weak"); // the consensus asks for 14 days with 70% wear
   $("statFigs").replaceChildren(
     fig("In range", pct(s.target), "", ok && vs(s.target, old.share.target, r0, " points")),
-    fig("Average", gl(st.mean), unitName(), vs(st.mean, old.mean, gl)),
-    fig("GMI", st.gmi.toFixed(1) + "%", "", vs(st.gmi, old?.gmi, v => v.toFixed(1)) || "estimate of A1c"),
-    fig("Sensor active", pct(sensor(now.glucose)), "", sensor(now.glucose) < 70 ? "under 70%, read with care" : vs(sensor(now.glucose), sensor(was.glucose), r0, " points")),
+    fig("Average", gl(st.mean), unitName(), vs(st.mean, old?.mean, gl)),
+    gmi,
+    fig("Sensor active", pct(st.sensor), "", st.sensor < 70 ? "under 70%, read with care" : vs(st.sensor, old?.sensor, r0, " points")),
     fig("Variation", pct(st.cv), "CV", Math.round(st.cv) <= 36 ? "steady, 36% or less" : "goal is 36% or less"),
     fig("Std. deviation", gl(st.sd), unitName(), vs(st.sd, old?.sd, gl)),
-    fig("Insulin per day", u1(ins(now, n)), "U", `${u1(per(now, "bolus", n))} bolus, ${u1(per(now, "smb", n))} SMB`),
-    fig("Carbs per day", r0(per(now, "carbs", n)), "g", vs(per(now, "carbs", n), per(was, "carbs", wasN), r0, " g")));
+    fig("Insulin per day", u1(st.bolusPerDay + st.smbPerDay), "U", `${u1(st.bolusPerDay)} bolus, ${u1(st.smbPerDay)} SMB`),
+    fig("Carbs per day", r0(st.carbsPerDay), "g", vs(st.carbsPerDay, old?.carbsPerDay, r0, " g")));
 
   tirBar($("statTir"), st);
   const one = units === "mmol" ? 1.8018 : 1, rows = [
@@ -391,44 +396,50 @@ function drawStats() {
   $("rangeRows").replaceChildren(...rows.map(([k, span, met, goal]) => el("tr", { className: k === "target" ? "main" : "" }, el("td", {}, el("i", { className: "key " + k }), NAMES[k], sub(span)),
     num(s[k] > 0 && s[k] < 10 ? s[k].toFixed(1) + "%" : pct(s[k])), num(dur(s[k] * 14.4)), num(met ? "Met" : "Not met", sub(goal)))));
 
-  const group = (list, keyOf) => { const m = new Map(list.map(x => [x[0], []])); for (const p of now.glucose) m.get(keyOf(new Date(p[0] * 1000))).push(p); return list.map(([k, name]) => {
-    const g = stats(m.get(k)), bar = el("div", { className: "tir", role: "img" }); tirBar(bar, g);
-    return el("div", { className: "r" }, el("span", {}, name, el("span", { className: "sub" }, g ? `avg ${gl(g.mean)}` : "no data")), bar, el("span", {}, g ? pct(g.share.target) : "–")) }) };
   const ap = h => h % 24 < 12 ? "am" : "pm", span = (a, b) => h12 ? `${a % 12 || 12}${ap(a) === ap(b) ? "" : ap(a)}–${b % 12 || 12}${ap(b)}` : `${a}–${b}`;
-  $("byHour").replaceChildren(...group([0, 4, 8, 12, 16, 20].map(h => [h, span(h, h + 4)]), d => Math.floor(d.getHours() / 4) * 4));
-  $("byWeekday").replaceChildren(...group([1, 2, 3, 4, 5, 6, 0].map(w => [w, dateText(new Date(2024, 0, 7 + w), { weekday: "long" })]), d => d.getDay()));
+  // Events: at least 15 minutes beyond a limit (international consensus).
+  const ev = r.events, eventRows = [["very-low", `below ${gl(LIM.vlow)}`], ["low", `below ${gl(LIM.low)}, very lows included`], ["high", `above ${gl(LIM.high)}, very highs included`], ["very-high", `above ${gl(LIM.vhigh)}`]];
+  $("eventRows").replaceChildren(...eventRows.map(([k, limit]) => { const e = ev[k]; return el("tr", {}, el("td", {}, el("i", { className: "key " + k }), NAMES[k], sub(limit)),
+    num(String(e.count)), num(e.count ? (e.count / period * 7).toFixed(1) : "0"), num(e.count ? dur(e.avgMinutes) : "–"), num(e.block >= 0 ? span(e.block * 4, e.block * 4 + 4) : "–")) }));
 
-  const maxI = Math.max(1, ...all.map(d => sum(d.bolus) + sum(d.smb))), maxC = Math.max(1, ...all.map(d => sum(d.carbs)));
-  const tell = d => { const g = stats(d.glucose); return `${dateText(d.date, { weekday: "short", ...short })}: ${g ? pct(g.share.target) + " in range, average " + gl(g.mean) : "no readings"}, ${u1(sum(d.bolus))} U bolus, ${u1(sum(d.smb))} U SMB, ${r0(sum(d.carbs))} g carbs` };
+  const groupRows = (list, nameOf) => list.map(gr => { const g = gr.summary, bar = el("div", { className: "tir", role: "img" }); tirBar(bar, g);
+    return el("div", { className: "r" }, el("span", {}, nameOf(gr.key), el("span", { className: "sub" }, g ? `avg ${gl(g.mean)}` : "no data")), bar, el("span", {}, g ? pct(g.share.target) : "–")) });
+  $("byHour").replaceChildren(...groupRows(r.byHour, h => span(h, h + 4)));
+  $("byWeekday").replaceChildren(...groupRows(r.byWeekday, w => dateText(new Date(2024, 0, 7 + w), { weekday: "long" })));
+
+  const all = r.daily.map(d => ({ ...d, date: ymd(d.date) }));
+  const maxI = Math.max(1, ...all.map(d => d.bolus + d.smb)), maxC = Math.max(1, ...all.map(d => d.carbs));
+  const tell = d => { const g = d.summary; return `${dateText(d.date, { weekday: "short", ...short })}: ${g ? pct(g.share.target) + " in range, average " + gl(g.mean) : "no readings"}, ${u1(d.bolus)} U bolus, ${u1(d.smb)} U SMB, ${r0(d.carbs)} g carbs` };
   const columns = (id, parts) => $(id).replaceChildren(...all.map(d => { const say = () => $("colPick").textContent = tell(d);
     return el("button", { onclick: () => location.hash = iso(d.date), onpointerenter: say, onfocus: say, "aria-label": tell(d) }, ...parts(d).filter(p => p[1] > 0).map(([k, v]) => el("i", { className: k, css: { height: v + "%" } }))) }));
-  columns("cTir", d => { const g = stats(d.glucose); return g ? [...LEVELS].reverse().map(k => [k, g.share[k]]) : [] });
-  columns("cIns", d => [["smb", sum(d.smb) / maxI * 100], ["bolus", sum(d.bolus) / maxI * 100]]);
-  columns("cCarb", d => [["carbs", sum(d.carbs) / maxC * 100]]);
+  columns("cTir", d => d.summary ? [...LEVELS].reverse().map(k => [k, d.summary.share[k]]) : []);
+  columns("cIns", d => [["smb", d.smb / maxI * 100], ["bolus", d.bolus / maxI * 100]]);
+  columns("cCarb", d => [["carbs", d.carbs / maxC * 100]]);
   $("insKey").replaceChildren(el("i", { className: "key bolus" }), "bolus", el("i", { className: "key smb" }), `SMB, most ${u1(maxI)} U`);
   $("carbKey").textContent = `most ${r0(maxC)} g`; $("colPick").textContent = "";
   $("colDates").replaceChildren(el("span", {}, dateText(first, short)), el("span", {}, dateText(last, short)));
-  stat.days = all; drawAgp();
+  drawAgp();
 }
 
-// Percentiles per quarter hour of the day, each pooled with its neighbours to steady short periods.
-function profile(g, qs) {
-  const bins = Array.from({ length: 96 }, () => []);
-  for (const [t, v] of g) { const d = new Date(t * 1000), i = d.getHours() * 4 + Math.floor(d.getMinutes() / 15); for (const j of [i + 95, i, i + 1]) bins[j % 96].push(v) }
-  bins.forEach(b => b.sort((a, c) => a - c));
-  return qs.map(q => Array.from({ length: 97 }, (_, i) => { const b = bins[i % 96]; return b.length > 4 ? quantile(b, q) : null }));
-}
 const AGP_NOTE = {
   bands: () => "Half of all readings fall in the inner band, nine in ten in the outer one. The line is the median.",
   overlay: () => "Every day as its own line, with the median on top.",
   compare: () => stat.ok ? `The median now, with the ${period} days before as a dashed line.` : "There are not enough earlier readings to compare with.",
 };
+// loadRaw fetches the period's readings for "All days", once per report.
+async function loadRaw() {
+  const mine = stat, today = midnight(stat.last, 1);
+  try { const d = await loadRange(sec(stat.first), sec(today)); if (stat !== mine) return; stat.raw = splitDays(d, stat.first, period) }
+  catch { if (stat === mine) stat.raw = [] }
+  drawAgp();
+}
 function drawAgp() {
-  const box = $("agp"), width = box.clientWidth; if (!width || !stat?.now.glucose.length) return;
+  const box = $("agp"), width = box.clientWidth; if (!width || !stat?.r.now) return;
+  if (mode === "overlay" && !stat.raw) { loadRaw(); return }
   press("agpMode", mode); $("agpNote").textContent = AGP_NOTE[mode]();
-  const Q = profile(stat.now.glucose, [.05, .25, .5, .75, .95]), before = mode === "compare" && stat.ok ? profile(stat.was.glucose, [.5])[0] : null;
+  const Q = stat.r.profile, before = mode === "compare" && stat.ok ? stat.r.profileWas : null;
   const base = sec(new Date(2024, 0, 10)), X = Array.from({ length: 97 }, (_, i) => base + i * 900), nums = a => a.filter(v => v != null);
-  const top = Math.max(260, ...nums(Q[4]).map(v => v + 15), mode === "overlay" ? stats(stat.now.glucose).hi[1] + 10 : 0), names = ["5%", "25%", "50%", "75%", "95%"], small = width < 640;
+  const top = Math.max(260, ...nums(Q[4]).map(v => v + 15), mode === "overlay" ? stat.r.now.hi[1] + 10 : 0), names = ["5%", "25%", "50%", "75%", "95%"], small = width < 640;
   agp?.destroy(); box.replaceChildren();
   const median = { stroke: rangeStroke, width: 3.5, points: { show: false } };
   const u = agp = new uPlot({
@@ -443,7 +454,7 @@ function drawAgp() {
         if (mode !== "overlay") return;
         const { ctx, bbox: b } = u; ctx.save(); ctx.beginPath(); ctx.rect(b.left, b.top, b.width, b.height); ctx.clip();
         ctx.strokeStyle = C.fg; ctx.globalAlpha = period > 30 ? .1 : period > 14 ? .18 : .3; ctx.lineWidth = 1.2 * dpr();
-        for (const d of stat.days) { ctx.beginPath(); let prev = 0; for (const [t, v] of d.glucose) { const c = new Date(t * 1000), x = u.valToPos(base + c.getHours() * 3600 + c.getMinutes() * 60, "x", true), y = u.valToPos(v, "y", true); t - prev > 960 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); prev = t } ctx.stroke() }
+        for (const d of stat.raw) { ctx.beginPath(); let prev = 0; for (const [t, v] of d.glucose) { const c = new Date(t * 1000), x = u.valToPos(base + c.getHours() * 3600 + c.getMinutes() * 60, "x", true), y = u.valToPos(v, "y", true); t - prev > 960 ? ctx.moveTo(x, y) : ctx.lineTo(x, y); prev = t } ctx.stroke() }
         ctx.restore();
       }],
       draw: [u => { // name each percentile at the right edge, nudged apart where they crowd

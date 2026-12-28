@@ -40,6 +40,23 @@ func TestThePageShowsTheUpload(t *testing.T) {
 		t.Errorf("/data: %d %+v", resp.StatusCode, d)
 	}
 
+	// The statistics are computed by the server, in the browser's time zone.
+	req, _ = http.NewRequest("GET", base+"/stats?days=7&tz=Europe/Berlin", nil)
+	req.SetBasicAuth("alice", "secret1")
+	resp, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Days  int
+		Daily []struct{ Date string }
+	}
+	json.NewDecoder(resp.Body).Decode(&st)
+	resp.Body.Close()
+	if resp.StatusCode != 200 || st.Days != 7 || len(st.Daily) != 7 {
+		t.Errorf("/stats: %d %+v", resp.StatusCode, st)
+	}
+
 	// The ranges setting is saved and audited by the user's name.
 	form := url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"72"}, "high": {"160"}, "veryHigh": {"240"}}
 	req, _ = http.NewRequest("POST", base+"/settings", strings.NewReader(form.Encode()))
