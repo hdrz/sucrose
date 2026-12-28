@@ -78,9 +78,9 @@ func TestAAPSReplay(t *testing.T) {
 	parent := jwtFor(t, h, followerToken)
 
 	cols := []string{"entries", "treatments", "devicestatus", "profile", "food", "settings"}
-	ids := map[string][]string{}       // identifiers per collection, in upload order
-	firstChange := map[string]int64{}  // srvModified of each collection's first upload
-	sentByID := map[string][]byte{}    // collection/identifier → the JSON sent
+	ids := map[string][]string{}      // identifiers per collection, in upload order
+	firstChange := map[string]int64{} // srvModified of each collection's first upload
+	sentByID := map[string][]byte{}   // collection/identifier → the JSON sent
 
 	// 1. Upload as AAPS does: POST, then the same POST again (a retry) is a deduplication.
 	for _, col := range cols {
