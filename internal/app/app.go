@@ -6,13 +6,17 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"html/template"
+	"io"
 	"io/fs"
 	"log"
 	"net/http"
 	"path"
+	"strconv"
 	"time"
 
+	"sucrose/internal/guard"
 	"sucrose/internal/store"
 	"sucrose/web"
 )
@@ -36,6 +40,9 @@ type Config struct {
 
 	// Data is the store.
 	Data Data
+
+	// Guard delays an address after failed logins; nil for none.
+	Guard *guard.Throttle
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
@@ -75,7 +82,14 @@ func New(cfg Config) http.Handler {
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
 	mux.Handle("POST /settings", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveSettings)))
 	mux.HandleFunc("GET /static/{file}", p.serveStatic)
-	return p.loginRequired(mux)
+	// robots.txt is the one answer without login: search engines stay out.
+	outer := http.NewServeMux()
+	outer.HandleFunc("GET /robots.txt", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		io.WriteString(w, "User-agent: *\nDisallow: /\n")
+	})
+	outer.Handle("/", p.loginRequired(mux))
+	return outer
 }
 
 // loginRequired asks for the login on every path, and sets the security
@@ -86,12 +100,26 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Referrer-Policy", "no-referrer")
+		client := guard.Client(r)
+		if wait := p.Guard.Wait(client); wait > 0 {
+			secs := guard.RetryAfter(wait)
+			h.Set("Retry-After", strconv.Itoa(secs))
+			http.Error(w, fmt.Sprintf("Too many failed logins, try again in %d s.", secs), http.StatusTooManyRequests)
+			return
+		}
 		if p.User(r) == "" {
+			// A name and password that were sent and are wrong count as a failure;
+			// a request without them is just the browser asking for the dialog.
+			if name, _, sent := r.BasicAuth(); sent {
+				wait := p.Guard.Fail(client)
+				log.Printf("auth: failed web login from %s for user %q (next try in %s)", client, guard.Shorten(name), wait)
+			}
 			// Ask the browser to show its login dialog.
 			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)
 			http.Error(w, "login required", http.StatusUnauthorized)
 			return
 		}
+		p.Guard.Succeed(client)
 		next.ServeHTTP(w, r)
 	})
 }

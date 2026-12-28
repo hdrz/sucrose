@@ -176,3 +176,17 @@ func (t *Throttle) Len() int {
 	defer t.mu.Unlock()
 	return len(t.entries)
 }
+
+// RetryAfter is a wait as the whole seconds of a Retry-After header (at least 1).
+func RetryAfter(wait time.Duration) int {
+	return int((wait + time.Second - 1) / time.Second)
+}
+
+// Shorten keeps a name for a log line short: a user name field sometimes
+// holds a password typed in the wrong place.
+func Shorten(name string) string {
+	if len(name) > 32 {
+		return name[:32] + "…"
+	}
+	return name
+}
