@@ -42,8 +42,13 @@ same for every browser. Every page needs the login.
 
 | Command | Effect |
 |---|---|
-| `sucrose user add -db FILE NAME` | add a user, or change its password; password from stdin, at least 6 characters |
+| `sucrose user add -db FILE NAME` | add a user, or change its password; password from stdin, at least 10 characters (a weak one gets a warning) |
 | `sucrose user delete -db FILE NAME` | remove a user; a running server notices at once |
+
+Wrong passwords (and wrong API tokens) slow down the address they come from: 1 s after
+the first, then 2, 4, 8 … s, at most 5 minutes; a correct login clears it. While it has
+to wait, the browser or app gets "Too many failed logins, try again in N s". Each
+failure is logged (address and user name, never the password).
 
 ## Phones and followers (API subjects)
 

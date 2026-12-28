@@ -255,7 +255,14 @@ failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
   2 min; no write timeout (long-polls, websockets). No general rate limit (AAPS
   uploads in bursts); Caddy can add one. No Fossil-style robot defences (nothing is
   public).
-- `govulncheck` over the module now and before each release.
+- `govulncheck` over the module now and before each release. 2026-12-28: vuln.go.dev
+  is blocked from the development container, so each module of the binary was
+  checked against GitHub's advisory database instead: no known vulnerabilities
+  (x/crypto v0.62.0 is past every fix, the newest in v0.52.0); Go 1.27.5 is the newest
+  patch release.
+- An expired JWT never counts as a failure (AAPS renews it after 8 h); a replaced
+  token used once more does, so a phone set up again right after `subject token` may
+  have to wait a moment.
 
 ## Data model
 
