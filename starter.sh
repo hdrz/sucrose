@@ -9,6 +9,7 @@
 #   TOK_FOL  access token of "parent" (follower)
 #   JWT_UP   JWT of "phone"
 #   JWT_FOL  JWT of "parent"
+#   SEC_FOL  api-secret header for API v1 (SHA-1 of TOK_FOL), as xDrip+ sends it
 #
 # Access tokens are shown only once, so each run asks for new ones
 # ("subject token"); the old tokens and their JWTs stop working.
@@ -35,10 +36,13 @@ TOK_UP=$(./sucrose subject token -db "$SUCROSE_DB" phone | tail -1)
 TOK_FOL=$(./sucrose subject token -db "$SUCROSE_DB" parent | tail -1)
 JWT_UP=$(curl -s "http://$SUCROSE_ADDR/api/v2/authorization/request/$TOK_UP" | jq -r .token)
 JWT_FOL=$(curl -s "http://$SUCROSE_ADDR/api/v2/authorization/request/$TOK_FOL" | jq -r .token)
-export B TOK_UP TOK_FOL JWT_UP JWT_FOL SUCROSE_PID
+SEC_FOL=$(printf '%s' "$TOK_FOL" | sha1sum | cut -d' ' -f1)
+export B TOK_UP TOK_FOL JWT_UP JWT_FOL SEC_FOL SUCROSE_PID
 
 echo "TOK_UP=$TOK_UP"
 echo "TOK_FOL=$TOK_FOL"
 echo "JWT_UP and JWT_FOL set. Try:"
 echo "  curl -s -H \"Authorization: Bearer \$JWT_FOL\" \"\$B/entries?sort\\\$desc=date&limit=3\" | jq"
+echo "  curl -s -H \"api-secret: \$SEC_FOL\" \"http://$SUCROSE_ADDR/api/v1/entries.json?count=3\" | jq"
+echo "xDrip+ follow URL: http://$TOK_FOL@$SUCROSE_ADDR/"
 echo "Web page: http://$SUCROSE_ADDR/  (user alice)"
