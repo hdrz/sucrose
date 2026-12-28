@@ -311,9 +311,12 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
 - PR 10, the **daily view**: current glucose (large) with trend arrow, change since
   the last reading and its age (stale after 10 min); a graph of glucose dots coloured
   by range on the shaded target band, with carb and bolus markers carrying small text
-  labels (SMBs smaller); uPlot's legend shows the value under the cursor; a status
-  panel (IOB, COB, last loop, reservoir, pump and phone battery). Ranges 3/6/12/24 h
-  (default 6), 48 h, 7 days, remembered per browser. Basal comes later.
+  labels (SMBs smaller); a readout line under the graph names the glucose and any
+  carbs, bolus or SMB under the cursor; a status panel (IOB, COB, last loop,
+  reservoir, pump and phone battery). Ranges 3/6/12/24 h (default 6), 48 h, 7 days,
+  remembered per browser. At least 24 h is always fetched and the chosen range is
+  shown inside it: the mouse or a finger drags the graph sideways, a double click
+  returns to now (review round 1, 2026-12-28). Basal comes later.
 - The page is static HTML plus `web/static/app.js`; it fetches `GET /data?hours=N`
   (compact arrays) behind the web login. Refreshed every 60 s and when the tab becomes
   visible. Phone-friendly, dark mode follows the system, browser time zone, English.
