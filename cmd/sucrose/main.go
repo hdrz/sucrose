@@ -7,6 +7,7 @@
 //	sucrose user delete -db FILE NAME
 //	sucrose subject add -db FILE NAME ROLE   (prints the access token once)
 //	sucrose subject list|token|delete -db FILE [NAME]
+//	sucrose set-secret|clear-secret -db FILE   (v1 secret for xDrip+, from stdin)
 package main
 
 import (
@@ -38,7 +39,9 @@ const usage = `usage: sucrose COMMAND
   sucrose subject add -db FILE NAME ROLE   (ROLE: uploader or follower; prints the access token)
   sucrose subject list -db FILE
   sucrose subject token -db FILE NAME      (new access token; the old one stops working)
-  sucrose subject delete -db FILE NAME`
+  sucrose subject delete -db FILE NAME
+  sucrose set-secret -db FILE              (v1 secret for xDrip+, read from stdin; at least 12 characters)
+  sucrose clear-secret -db FILE`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
@@ -57,6 +60,8 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return userCommand(args[1:], stdin, stdout, stderr)
 	case "subject":
 		return subjectCommand(args[1:], stdout, stderr)
+	case "set-secret", "clear-secret":
+		return secretCommand(args[0], args[1:], stdin, stdout, stderr)
 	default:
 		fmt.Fprintf(stderr, "sucrose: unknown command %q\n%s\n", args[0], usage)
 		return 2
