@@ -5,9 +5,9 @@
 #   cp sucrose.service sucrose-backup.* sucrose-prune.* /etc/systemd/system/
 #   systemctl daemon-reload && systemctl enable --now sucrose sucrose-backup.timer sucrose-prune.timer
 #
-# Commands (user add, subject add, set-secret, backup, prune) must run as the same
+# Commands (webuser add, apiuser add, set-secret, backup, prune) must run as the same
 # user, so SQLite's side files stay writable by the service:
-#   sudo -u sucrose /opt/sucrose/sucrose subject list -db /var/lib/sucrose/sucrose.db
+#   sudo -u sucrose /opt/sucrose/sucrose apiuser list -db /var/lib/sucrose/sucrose.db
 
 [Unit]
 Description=sucrose (Nightscout-compatible server)

@@ -11,13 +11,13 @@ shows the pass with every request.
 ## 1. You create the token once
 
 ```
-./sucrose subject add -db dev.db phone uploader
+./sucrose apiuser add -db dev.db phone uploader
 → phone-84a4b18b9c1f9629
 ```
 
 sucrose stores only the SHA-256 of the token and the role (`uploader` or `follower`),
 never the token itself. That is why it is shown only once, and why a stolen copy of
-the database holds no working token. Lost it? `sucrose subject token -db FILE phone`
+the database holds no working token. Lost it? `sucrose apiuser token -db FILE phone`
 makes a new one; the old one stops working.
 
 ## 2. You type it into the phone
@@ -53,7 +53,7 @@ AAPS sends `Authorization: Bearer <JWT>`. sucrose:
 3. turns the role into permissions and checks the one this call needs, e.g.
    `api:treatments:create`.
 
-Step 2 is why `subject delete` or `subject token` locks a phone out on its very next
+Step 2 is why `apiuser delete` or `apiuser token` locks a phone out on its very next
 request, not up to 8 hours later.
 
 ## 5. What each role does with it
@@ -73,7 +73,7 @@ to be sure it may write there.
 
 - **After 8 hours** the JWT expires; sucrose answers 401, AAPS quietly repeats step 3.
   You notice nothing.
-- **After `subject delete` or `subject token`**: the next request gets 401; AAPS tries
+- **After `apiuser delete` or `apiuser token`**: the next request gets 401; AAPS tries
   step 3, gets 401 there too, and shows "invalid access token". Type the new token into
   the phone.
 

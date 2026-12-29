@@ -31,10 +31,10 @@ use.
 
 Open http://127.0.0.1:8080/. `-dev-user` treats every request as logged in as that
 user; it is for development only. Ctrl-C stops the server cleanly. To try the real
-login instead, add a user and leave out `-dev-user`:
+login instead, add a web user and leave out `-dev-user`:
 
 ```
-./sucrose user add -db dev.db alice        # type the password, then Enter
+./sucrose webuser add -db dev.db alice        # type the password, then Enter
 ./sucrose serve -db dev.db -addr 127.0.0.1:8080
 ```
 
@@ -53,38 +53,41 @@ To see the forecast with `demo.db` (its device status is days old, and only a
 forecast from the last 15 minutes is drawn): `source ./starter.sh`, then
 `./demo-forecast.sh`.
 
-## Users
+## Web users
+
+The logins of the web page (`webuser`; `user` also works).
 
 | Command | Effect |
 |---|---|
-| `sucrose user add -db FILE NAME` | add a user, or change its password; password from stdin, at least 10 characters (a weak one gets a warning) |
-| `sucrose user delete -db FILE NAME` | remove a user; a running server notices at once |
+| `sucrose webuser add -db FILE NAME` | add a web user, or change its password; password from stdin, at least 10 characters (a weak one gets a warning) |
+| `sucrose webuser delete -db FILE NAME` | remove a web user; a running server notices at once |
 
 Wrong passwords slow down the address they come from (wrong API tokens slow down only
-guesses at that token's subject): 1 s after the first, then 2, 4, 8 … s, at most 5
+guesses at that token's API user): 1 s after the first, then 2, 4, 8 … s, at most 5
 minutes, forgotten 30 minutes after the last failure. While it has to wait, the browser
 or app gets "Too many failed logins, try again in N s". A login you already made, and
 the JWTs the phones use for their uploads, are never slowed down. Each failure is
 logged (address and user name, never the password).
 
-## Phones and followers (API subjects)
+## API users: phones and followers
 
-AAPS and xDrip+ log in with an access token. Give each device its own subject:
+AAPS and xDrip+ log in with an access token. Give each device its own API user
+(`apiuser`; `subject` also works, Nightscout's word for it):
 
 | Command | Effect |
 |---|---|
-| `sucrose subject add -db FILE NAME uploader` | the master phone (AAPS uploading): may do everything |
-| `sucrose subject add -db FILE NAME follower` | AAPS or xDrip+ following: reads everything, uses client control |
-| `sucrose subject list -db FILE` | names and roles |
-| `sucrose subject token -db FILE NAME` | a new token for a lost or leaked one; the old one stops working |
-| `sucrose subject delete -db FILE NAME` | remove a device; it is locked out at once |
+| `sucrose apiuser add -db FILE NAME uploader` | the master phone (AAPS uploading): may do everything |
+| `sucrose apiuser add -db FILE NAME follower` | AAPS or xDrip+ following: reads everything, uses client control |
+| `sucrose apiuser list -db FILE` | names and roles |
+| `sucrose apiuser token -db FILE NAME` | a new token for a lost or leaked one; the old one stops working |
+| `sucrose apiuser delete -db FILE NAME` | remove a device; it is locked out at once |
 
 `add` and `token` print the access token (`name-0123456789abcdef`) **once**; sucrose
 keeps only a hash of it. Enter it in AAPS (NSClient v3: URL and access token).
 
 ### AAPS as a follower, and client control
 
-Give the follower phone its own subject (`sucrose subject add -db FILE NAME follower`)
+Give the follower phone its own API user (`sucrose apiuser add -db FILE NAME follower`)
 and enter its token in that phone's AAPS (NSClient v3). Followers get every change at
 once over a socket (`/socket.io/`, long-polling upgraded to a websocket; Caddy passes
 both through). To let the follower send commands (client control), pair it with the
@@ -98,7 +101,7 @@ xDrip+ (Nightscout Follow) uses the older API v1 and puts its credential in the 
 it can only read, and you can replace or remove it on its own.
 
 ```
-sucrose subject add -db FILE parent_xdrip follower
+sucrose apiuser add -db FILE parent_xdrip follower
 # in xDrip+: Nightscout Follow URL = https://parent_xdr-0123456789abcdef@sucrose.example.org/
 ```
 
@@ -144,8 +147,8 @@ name and `Europe/Berlin` with your time zone. On a Linux server (Debian or Ubunt
    ```
 5. Add your web login and the phones, always as the `sucrose` user:
    ```
-   sudo -u sucrose /opt/sucrose/sucrose user add -db /var/lib/sucrose/sucrose.db NAME
-   sudo -u sucrose /opt/sucrose/sucrose subject add -db /var/lib/sucrose/sucrose.db phone uploader
+   sudo -u sucrose /opt/sucrose/sucrose webuser add -db /var/lib/sucrose/sucrose.db NAME
+   sudo -u sucrose /opt/sucrose/sucrose apiuser add -db /var/lib/sucrose/sucrose.db phone uploader
    ```
 
 Updating: copy the new binary over `/opt/sucrose/sucrose` and `systemctl restart

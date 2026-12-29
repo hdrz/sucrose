@@ -23,7 +23,7 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 ## Authentication
 
 - `API_SECRET` **does not work** in v3. Clients use an *access token* for a subject
-  (in Nightscout: Admin tools → Subjects; in sucrose: `sucrose subject add`), shaped
+  (in Nightscout: Admin tools → Subjects; in sucrose: `sucrose apiuser add`), shaped
   `<name>-<16 hex>`, e.g. `phone-1a2b3c4d5e6f7a8b`, whose roles grant the permissions.
 - The JWT response, as Nightscout sends it: `{"token": "<jwt>", "sub": "<name>",
   "permissionGroups": [[…]], "iat": <s>, "exp": <s>}`; the JWT payload holds

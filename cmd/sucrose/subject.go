@@ -9,20 +9,22 @@ import (
 	"sucrose/internal/store"
 )
 
-// subjectCommand handles "sucrose subject add|list|token|delete": the API
-// clients (AAPS phones, xDrip+). Tokens are printed once and never stored.
-func subjectCommand(args []string, stdout, stderr io.Writer) int {
+// subjectCommand handles "sucrose apiuser add|list|token|delete": the API
+// clients (AAPS phones, xDrip+), which Nightscout calls subjects. word is the
+// command as typed ("apiuser" or "subject"), for the messages. Tokens are
+// printed once and never stored.
+func subjectCommand(word string, args []string, stdout, stderr io.Writer) int {
 	// wantArgs is how many words follow the flags for each action.
 	wantArgs := map[string]int{"add": 2, "list": 0, "token": 1, "delete": 1}
 	if len(args) == 0 {
-		return showGroup("subject", args, stderr)
+		return showGroup(word, args, stderr)
 	}
 	action := args[0]
 	n, known := wantArgs[action]
 	if !known {
-		return showGroup("subject", args, stderr)
+		return showGroup(word, args, stderr)
 	}
-	fs := newFlags("subject "+action, stderr)
+	fs := newFlags(word+" "+action, stderr)
 	dbPath := fs.String("db", "", dbHelp)
 	if code, done := parseFlags(fs, args[1:]); done {
 		return code
@@ -36,7 +38,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 	// even when it is wrapped.
 	fail := func(err error) int {
 		if errors.Is(err, store.ErrNotFound) {
-			err = fmt.Errorf("subject %s not found", fs.Arg(0))
+			err = fmt.Errorf("API user %s not found", fs.Arg(0))
 		}
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1
@@ -65,7 +67,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 			return fail(err)
 		}
 		if len(subjects) == 0 {
-			fmt.Fprintln(stdout, "no subjects")
+			fmt.Fprintln(stdout, "no API users")
 		}
 		for _, s := range subjects {
 			fmt.Fprintf(stdout, "%s\t%s\n", s.Name, s.Role)
@@ -76,7 +78,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 		if err := st.DeleteSubject(name, "cli"); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "subject %s deleted\n", name)
+		fmt.Fprintf(stdout, "API user %s deleted\n", name)
 		return 0
 	}
 
@@ -88,17 +90,17 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 	if action == "add" {
 		err = st.AddSubject(name, fs.Arg(1), tokenHashes(token), "cli")
 		if errors.Is(err, store.ErrExists) {
-			return fail(fmt.Errorf("subject %s already exists (new token: sucrose subject token)", name))
+			return fail(fmt.Errorf("API user %s already exists (new token: sucrose %s token)", name, word))
 		}
 		if err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "subject %s added (%s). Access token, shown only this once:\n", name, fs.Arg(1))
+		fmt.Fprintf(stdout, "API user %s added (%s). Access token, shown only this once:\n", name, fs.Arg(1))
 	} else {
 		if err := st.SetSubjectToken(name, tokenHashes(token), "cli"); err != nil {
 			return fail(err)
 		}
-		fmt.Fprintf(stdout, "subject %s: new access token (the old one no longer works), shown only this once:\n", name)
+		fmt.Fprintf(stdout, "API user %s: new access token (the old one no longer works), shown only this once:\n", name)
 	}
 	fmt.Fprintln(stdout, token)
 	return 0

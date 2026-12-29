@@ -183,12 +183,12 @@ func TestCommandsRefuseAMissingDatabase(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "typo.db")
 	for _, args := range [][]string{
-		{"user", "add", "-db", missing, "alice"},
-		{"user", "delete", "-db", missing, "alice"},
-		{"subject", "add", "-db", missing, "phone", "uploader"},
-		{"subject", "list", "-db", missing},
-		{"subject", "token", "-db", missing, "phone"},
-		{"subject", "delete", "-db", missing, "phone"},
+		{"webuser", "add", "-db", missing, "alice"},
+		{"webuser", "delete", "-db", missing, "alice"},
+		{"apiuser", "add", "-db", missing, "phone", "uploader"},
+		{"apiuser", "list", "-db", missing},
+		{"apiuser", "token", "-db", missing, "phone"},
+		{"apiuser", "delete", "-db", missing, "phone"},
 		{"set-secret", "-db", missing},
 		{"clear-secret", "-db", missing},
 		{"backup", "-db", missing, "-dir", filepath.Join(dir, "backups")},
@@ -319,9 +319,9 @@ func getAs(t *testing.T, url, name, password string) int {
 
 func TestUserAddThenLogIn(t *testing.T) {
 	db := tempDB(t)
-	code, stdout, stderr := runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	code, stdout, stderr := runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	if code != 0 || !strings.Contains(stdout, "added") {
-		t.Fatalf("user add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+		t.Fatalf("webuser add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
@@ -335,18 +335,18 @@ func TestUserAddThenLogIn(t *testing.T) {
 }
 
 func TestUserAddWarnsOfAWeakPassword(t *testing.T) {
-	code, _, stderr := runWithInput(t, "aaaaaaaaaa\n", "user", "add", "-db", tempDB(t), "alice")
+	code, _, stderr := runWithInput(t, "aaaaaaaaaa\n", "webuser", "add", "-db", tempDB(t), "alice")
 	if code != 0 || !strings.Contains(stderr, "weak") {
 		t.Errorf("weak password: exit %d, stderr %q; want a warning", code, stderr)
 	}
-	code, _, stderr = runWithInput(t, "Ch0c0late&Sugar\n", "user", "add", "-db", tempDB(t), "alice")
+	code, _, stderr = runWithInput(t, "Ch0c0late&Sugar\n", "webuser", "add", "-db", tempDB(t), "alice")
 	if code != 0 || stderr != "" {
 		t.Errorf("strong password: exit %d, stderr %q", code, stderr)
 	}
 }
 
 func TestUserAddRefusesShortPassword(t *testing.T) {
-	code, _, stderr := runWithInput(t, "12345\n", "user", "add", "-db", tempDB(t), "alice")
+	code, _, stderr := runWithInput(t, "12345\n", "webuser", "add", "-db", tempDB(t), "alice")
 	if code != 1 || !strings.Contains(stderr, "10 characters") {
 		t.Errorf("short password: exit %d, stderr %q; want exit 1 mentioning 10 characters", code, stderr)
 	}
@@ -354,10 +354,10 @@ func TestUserAddRefusesShortPassword(t *testing.T) {
 
 func TestUserAddAgainChangesPassword(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
-	code, stdout, _ := runWithInput(t, "secret-two-2\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
+	code, stdout, _ := runWithInput(t, "secret-two-2\n", "webuser", "add", "-db", db, "alice")
 	if code != 0 || !strings.Contains(stdout, "password changed") {
-		t.Fatalf("second user add: exit %d, stdout %q; want password changed", code, stdout)
+		t.Fatalf("second webuser add: exit %d, stdout %q; want password changed", code, stdout)
 	}
 
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
@@ -373,18 +373,18 @@ func TestUserAddAgainChangesPassword(t *testing.T) {
 
 func TestUserDelete(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	url := "http://" + s.addr + "/"
 	getAs(t, url, "alice", "secret-one-1") // now in the login cache
 
-	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 0 {
+	if code, _, stderr := runWithInput(t, "", "webuser", "delete", "-db", db, "alice"); code != 0 {
 		t.Fatalf("user delete: exit %d, stderr %q", code, stderr)
 	}
 	if got := getAs(t, url, "alice", "secret-one-1"); got != http.StatusUnauthorized {
 		t.Errorf("deleted user on the running server: %d, want 401", got)
 	}
-	if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", db, "alice"); code != 1 || !strings.Contains(stderr, "not found") {
+	if code, _, stderr := runWithInput(t, "", "webuser", "delete", "-db", db, "alice"); code != 1 || !strings.Contains(stderr, "not found") {
 		t.Errorf("deleting again: exit %d, stderr %q; want exit 1, not found", code, stderr)
 	}
 }
@@ -393,7 +393,7 @@ func TestServeClosesDatabaseOnSIGTERM(t *testing.T) {
 	// Until the database is closed, changes may sit only in the -wal side file
 	// (docs/LESSONS.md). A clean close checkpoints and removes it.
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	getAs(t, "http://"+s.addr+"/", "alice", "secret-one-1")
 
@@ -409,7 +409,7 @@ func TestHelp(t *testing.T) {
 	for _, args := range [][]string{{"-h"}, {"help"}} {
 		code, stdout, stderr := runWithInput(t, "", args...)
 		out := stdout + stderr
-		if code != 0 || !strings.Contains(out, "subject add") || !strings.Contains(out, "remove a web login") ||
+		if code != 0 || !strings.Contains(out, "apiuser add") || !strings.Contains(out, "remove a web login") ||
 			!strings.Contains(out, `"sucrose COMMAND -h"`) {
 			t.Errorf("sucrose %v: exit %d, %q", args, code, out)
 		}
@@ -417,19 +417,19 @@ func TestHelp(t *testing.T) {
 	// Each command's -h: exit 0, its own usage line and what it does.
 	for _, c := range []struct{ args, want []string }{
 		{[]string{"serve", "-h"}, []string{"usage: sucrose serve -db FILE", "creates the database", "-addr ADDRESS"}},
-		{[]string{"user", "add", "-h"}, []string{"usage: sucrose user add -db FILE NAME", "Type the password", "at least 10 characters"}},
-		{[]string{"user", "delete", "-h"}, []string{"usage: sucrose user delete -db FILE NAME"}},
-		{[]string{"subject", "add", "-h"}, []string{"usage: sucrose subject add -db FILE NAME ROLE", "uploader", "follower", "printed once"}},
-		{[]string{"subject", "list", "-h"}, []string{"usage: sucrose subject list -db FILE"}},
-		{[]string{"subject", "token", "-h"}, []string{"usage: sucrose subject token -db FILE NAME", "stops working"}},
-		{[]string{"subject", "delete", "-h"}, []string{"usage: sucrose subject delete -db FILE NAME"}},
+		{[]string{"webuser", "add", "-h"}, []string{"usage: sucrose webuser add -db FILE NAME", "Type the password", "at least 10 characters"}},
+		{[]string{"webuser", "delete", "-h"}, []string{"usage: sucrose webuser delete -db FILE NAME"}},
+		{[]string{"apiuser", "add", "-h"}, []string{"usage: sucrose apiuser add -db FILE NAME ROLE", "uploader", "follower", "printed once"}},
+		{[]string{"apiuser", "list", "-h"}, []string{"usage: sucrose apiuser list -db FILE"}},
+		{[]string{"apiuser", "token", "-h"}, []string{"usage: sucrose apiuser token -db FILE NAME", "stops working"}},
+		{[]string{"apiuser", "delete", "-h"}, []string{"usage: sucrose apiuser delete -db FILE NAME"}},
 		{[]string{"set-secret", "-h"}, []string{"usage: sucrose set-secret -db FILE", "Type it", "at least 12 characters"}},
 		{[]string{"clear-secret", "-h"}, []string{"usage: sucrose clear-secret -db FILE"}},
 		{[]string{"backup", "-h"}, []string{"usage: sucrose backup -db FILE -dir FOLDER [-keep N]", "while the server runs", "-keep N"}},
 		{[]string{"prune", "-h"}, []string{"usage: sucrose prune -db FILE", "never removed", "-days N", "(default 30)"}},
 		// A group shows its sub-commands.
-		{[]string{"user", "-h"}, []string{"sucrose user add", "sucrose user delete"}},
-		{[]string{"subject", "-h"}, []string{"sucrose subject add", "sucrose subject list", "sucrose subject token", "sucrose subject delete"}},
+		{[]string{"webuser", "-h"}, []string{"sucrose webuser add", "sucrose webuser delete"}},
+		{[]string{"apiuser", "-h"}, []string{"sucrose apiuser add", "sucrose apiuser list", "sucrose apiuser token", "sucrose apiuser delete"}},
 	} {
 		code, stdout, stderr := runWithInput(t, "", c.args...)
 		out := strings.Join(strings.Fields(stdout+stderr), " ") // line breaks are only layout
@@ -442,12 +442,55 @@ func TestHelp(t *testing.T) {
 			}
 		}
 	}
-	// A mistake shows that command's usage, not the whole list, with exit 2.
-	code, _, stderr := runWithInput(t, "", "subject", "add", "-db", tempDB(t), "phone")
-	if code != 2 || !strings.Contains(stderr, "usage: sucrose subject add") || strings.Contains(stderr, "prune") {
-		t.Errorf("subject add without ROLE: exit %d, %q", code, stderr)
+	// The list names the old words too.
+	_, stdout, _ := runWithInput(t, "", "help")
+	for _, w := range []string{"also: user", "also: subject (for Nightscout compatibility)"} {
+		if !strings.Contains(stdout, w) {
+			t.Errorf("sucrose help lacks %q", w)
+		}
 	}
-	if code, _, stderr := runWithInput(t, "", "user", "frob"); code != 2 || !strings.Contains(stderr, "sucrose user add") {
-		t.Errorf("user frob: exit %d, %q", code, stderr)
+	// A mistake shows that command's usage, not the whole list, with exit 2.
+	code, _, stderr := runWithInput(t, "", "apiuser", "add", "-db", tempDB(t), "phone")
+	if code != 2 || !strings.Contains(stderr, "usage: sucrose apiuser add") || strings.Contains(stderr, "prune") {
+		t.Errorf("apiuser add without ROLE: exit %d, %q", code, stderr)
+	}
+	if code, _, stderr := runWithInput(t, "", "webuser", "frob"); code != 2 || !strings.Contains(stderr, "sucrose webuser add") {
+		t.Errorf("webuser frob: exit %d, %q", code, stderr)
+	}
+}
+
+// The old names "user" and "subject" (Nightscout's word) still work, and the
+// help and messages use the word that was typed.
+func TestCommandAliases(t *testing.T) {
+	db := tempDB(t)
+	if code, stdout, stderr := runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice"); code != 0 || stdout != "web user alice added\n" {
+		t.Errorf("user add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if code, stdout, stderr := runWithInput(t, "", "subject", "add", "-db", db, "phone", "uploader"); code != 0 || !strings.HasPrefix(stdout, "API user phone added") {
+		t.Errorf("subject add: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	}
+	if code, stdout, _ := runWithInput(t, "", "subject", "list", "-db", db); code != 0 || stdout != "phone\tuploader\n" {
+		t.Errorf("subject list: exit %d, stdout %q", code, stdout)
+	}
+	// Adding it again points to the token command, as typed.
+	if code, _, stderr := runWithInput(t, "", "subject", "add", "-db", db, "phone", "uploader"); code != 1 || !strings.Contains(stderr, "sucrose subject token") {
+		t.Errorf("subject add twice: exit %d, stderr %q", code, stderr)
+	}
+	for _, c := range []struct{ args, want []string }{
+		{[]string{"subject", "token", "-h"}, []string{"usage: sucrose subject token -db FILE NAME", "stops working"}},
+		{[]string{"user", "add", "-h"}, []string{"usage: sucrose user add -db FILE NAME", "Type the password"}},
+		{[]string{"subject", "-h"}, []string{"sucrose subject add", "sucrose subject list", "sucrose subject token", "sucrose subject delete"}},
+		{[]string{"user", "-h"}, []string{"sucrose user add", "sucrose user delete"}},
+	} {
+		code, stdout, stderr := runWithInput(t, "", c.args...)
+		out := strings.Join(strings.Fields(stdout+stderr), " ")
+		if code != 0 {
+			t.Errorf("sucrose %v: exit %d, want 0", c.args, code)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("sucrose %v lacks %q:\n%s", c.args, w, out)
+			}
+		}
 	}
 }

@@ -11,13 +11,13 @@ import (
 	"time"
 )
 
-// addSubject runs "sucrose subject add" and returns the access token it prints
+// addSubject runs "sucrose apiuser add" and returns the access token it prints
 // on its last line.
 func addSubject(t *testing.T, db, name, role string) string {
 	t.Helper()
-	code, stdout, stderr := runWithInput(t, "", "subject", "add", "-db", db, name, role)
+	code, stdout, stderr := runWithInput(t, "", "apiuser", "add", "-db", db, name, role)
 	if code != 0 {
-		t.Fatalf("subject add %s %s: exit %d, stdout %q, stderr %q", name, role, code, stdout, stderr)
+		t.Fatalf("apiuser add %s %s: exit %d, stdout %q, stderr %q", name, role, code, stdout, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	return lines[len(lines)-1]
@@ -94,11 +94,11 @@ func TestSubjectAddRefusesBadInput(t *testing.T) {
 	addSubject(t, db, "phone", "uploader")
 	cases := []struct{ name, args, stderr string }{
 		{"unknown role", "xdrip admin", "uploader, follower"},
-		{"bad name", "my-phone follower", "invalid subject name"},
+		{"bad name", "my-phone follower", "invalid API user name"},
 		{"duplicate", "phone follower", "already exists"},
 	}
 	for _, c := range cases {
-		args := append([]string{"subject", "add", "-db", db}, strings.Fields(c.args)...)
+		args := append([]string{"apiuser", "add", "-db", db}, strings.Fields(c.args)...)
 		code, stdout, stderr := runWithInput(t, "", args...)
 		if code != 1 || !strings.Contains(stderr, c.stderr) || stdout != "" {
 			t.Errorf("%s: exit %d, stdout %q, stderr %q; want 1 and %q", c.name, code, stdout, stderr, c.stderr)
@@ -108,13 +108,13 @@ func TestSubjectAddRefusesBadInput(t *testing.T) {
 
 func TestSubjectListShowsNamesAndRolesOnly(t *testing.T) {
 	db := tempDB(t)
-	if code, stdout, _ := runWithInput(t, "", "subject", "list", "-db", db); code != 0 || stdout != "no subjects\n" {
+	if code, stdout, _ := runWithInput(t, "", "apiuser", "list", "-db", db); code != 0 || stdout != "no API users\n" {
 		t.Errorf("empty list: exit %d, stdout %q", code, stdout)
 	}
 	phone := addSubject(t, db, "phone", "uploader")
 	addSubject(t, db, "xdrip", "follower")
 
-	code, stdout, _ := runWithInput(t, "", "subject", "list", "-db", db)
+	code, stdout, _ := runWithInput(t, "", "apiuser", "list", "-db", db)
 	if code != 0 || stdout != "phone\tuploader\nxdrip\tfollower\n" {
 		t.Errorf("list: exit %d, stdout %q", code, stdout)
 	}
@@ -129,9 +129,9 @@ func TestSubjectTokenReplacesTheOldToken(t *testing.T) {
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	base := "http://" + s.addr
 
-	code, stdout, stderr := runWithInput(t, "", "subject", "token", "-db", db, "phone")
+	code, stdout, stderr := runWithInput(t, "", "apiuser", "token", "-db", db, "phone")
 	if code != 0 {
-		t.Fatalf("subject token: exit %d, stderr %q", code, stderr)
+		t.Fatalf("apiuser token: exit %d, stderr %q", code, stderr)
 	}
 	lines := strings.Split(strings.TrimSpace(stdout), "\n")
 	fresh := lines[len(lines)-1]
@@ -148,7 +148,7 @@ func TestSubjectTokenReplacesTheOldToken(t *testing.T) {
 	if _, code := requestJWT(t, base, fresh); code != 200 {
 		t.Errorf("new token: %d, want 200", code)
 	}
-	if code, _, stderr := runWithInput(t, "", "subject", "token", "-db", db, "nobody"); code != 1 || !strings.Contains(stderr, "not found") {
+	if code, _, stderr := runWithInput(t, "", "apiuser", "token", "-db", db, "nobody"); code != 1 || !strings.Contains(stderr, "not found") {
 		t.Errorf("unknown subject: exit %d, stderr %q", code, stderr)
 	}
 }
@@ -160,13 +160,13 @@ func TestSubjectDeleteLocksOutItsJWTAtOnce(t *testing.T) {
 	base := "http://" + s.addr
 	jwt, _ := requestJWT(t, base, token)
 
-	if code, stdout, stderr := runWithInput(t, "", "subject", "delete", "-db", db, "phone"); code != 0 || stdout != "subject phone deleted\n" {
-		t.Fatalf("subject delete: exit %d, stdout %q, stderr %q", code, stdout, stderr)
+	if code, stdout, stderr := runWithInput(t, "", "apiuser", "delete", "-db", db, "phone"); code != 0 || stdout != "API user phone deleted\n" {
+		t.Fatalf("apiuser delete: exit %d, stdout %q, stderr %q", code, stdout, stderr)
 	}
 	if code, _ := apiGet(t, base+"/api/v3/status", jwt); code != 401 {
 		t.Errorf("JWT of a deleted subject: %d, want 401", code)
 	}
-	if code, _, stderr := runWithInput(t, "", "subject", "delete", "-db", db, "phone"); code != 1 || !strings.Contains(stderr, "not found") {
+	if code, _, stderr := runWithInput(t, "", "apiuser", "delete", "-db", db, "phone"); code != 1 || !strings.Contains(stderr, "not found") {
 		t.Errorf("second delete: exit %d, stderr %q", code, stderr)
 	}
 }

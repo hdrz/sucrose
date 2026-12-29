@@ -13,7 +13,7 @@ import (
 
 func TestBackupKeepsTheNewest(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	dir := filepath.Join(t.TempDir(), "backups")
 	// Older backups from earlier days, as the timer leaves them.
 	os.MkdirAll(dir, 0o700)
@@ -39,7 +39,7 @@ func TestBackupKeepsTheNewest(t *testing.T) {
 	}
 	for _, n := range names {
 		if strings.HasPrefix(n, "sucrose-2026") && n != "sucrose-20261203-0330.db" {
-			if code, _, stderr := runWithInput(t, "", "user", "delete", "-db", filepath.Join(dir, n), "alice"); code != 0 {
+			if code, _, stderr := runWithInput(t, "", "webuser", "delete", "-db", filepath.Join(dir, n), "alice"); code != 0 {
 				t.Errorf("the backup is not a working database: %s", stderr) // alice is in it
 			}
 		}
