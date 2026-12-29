@@ -1,6 +1,6 @@
 # Tokens and secrets: how devices log in
 
-A plain explanation for the maintainer (2026-12-27). The decisions themselves live in
+A plain explanation (2026-12-27). The decisions themselves live in
 `docs/design.md`, "Identity and permissions"; the exact wire format in
 `docs/nightscout-api-v3.md`.
 
