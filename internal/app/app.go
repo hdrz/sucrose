@@ -93,6 +93,7 @@ func New(cfg Config) http.Handler {
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
 	mux.Handle("POST /admin", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveAdmin)))
+	mux.Handle("POST /admin/forecast", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveForecast)))
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { // its old address
 		http.Redirect(w, r, "/admin", http.StatusMovedPermanently)
 	})

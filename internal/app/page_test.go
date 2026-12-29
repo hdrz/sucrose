@@ -270,7 +270,7 @@ func TestAdminPage(t *testing.T) {
 			t.Errorf("admin page lacks %s", want)
 		}
 	}
-	if strings.Contains(body, "sample.js") || strings.Contains(body, `value="`) {
+	if strings.Contains(body, "sample.js") || strings.Contains(body, `required value="`) {
 		t.Error("sample data, or values filled in without an error")
 	}
 	w := postAdmin(h, rangesForm("mgdl", "55", "72", "110", "160", "240"))
@@ -538,5 +538,66 @@ func TestStatusForecast(t *testing.T) {
 		if got := forecastOf(status); got != "" {
 			t.Errorf("%s: forecast %s, want none", status, got)
 		}
+	}
+}
+
+func postTo(h http.Handler, path string, form url.Values, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, hdr := range headers {
+		name, value, _ := strings.Cut(hdr, ": ")
+		r.Header.Set(name, value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func curvesForm(on []string, colors ...string) url.Values {
+	f := url.Values{}
+	for _, k := range on {
+		f.Set(k, "on")
+	}
+	for i, k := range []string{"iob", "cob", "uam", "zt"} {
+		f.Set(k+"Color", colors[i])
+	}
+	return f
+}
+
+func TestForecastSettingsOnTheAdminPage(t *testing.T) {
+	h, data := newPage(t)
+	body := get(h, "/admin").Body.String()
+	for _, want := range []string{`action="/admin/forecast"`,
+		`name="iob" checked`, `name="cob" checked`, `name="uam">`, `name="zt">`, // IOB and COB on by default
+		`name="iobColor" value="#1e88e5" data-default="#1e88e5"`, `name="ztColor" value="#00d2d2"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("admin page lacks %s", want)
+		}
+	}
+	w := postTo(h, "/admin/forecast", curvesForm([]string{"iob", "uam"}, "#112233", "#FB8C00", "#c9bd60", "#00d2d2"))
+	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=forecast#forecast" {
+		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	want := store.ForecastSettings{IOB: store.Curve{On: true, Color: "#112233"}, COB: store.Curve{On: false, Color: "#fb8c00"},
+		UAM: store.Curve{On: true, Color: "#c9bd60"}, ZT: store.Curve{On: false, Color: "#00d2d2"}}
+	if data.forecast != want || data.forecastBy != "alice" {
+		t.Errorf("saved %+v by %q", data.forecast, data.forecastBy)
+	}
+	if body := get(h, "/admin?saved=forecast").Body.String(); !strings.Contains(body, `id="curveMessage" class="message" role="status">Saved.</p>`) ||
+		strings.Contains(body, `id="message" class="message" role="status">Saved.`) {
+		t.Error("the saved message is not by the curves")
+	}
+	// A color that is not #rrggbb is refused, and nothing is saved.
+	for _, bad := range []string{"red", "#12345", "#12345g", ""} {
+		w := postTo(h, "/admin/forecast", curvesForm(nil, bad, "#fb8c00", "#c9bd60", "#00d2d2"))
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "colors must be") {
+			t.Errorf("color %q: %d", bad, w.Code)
+		}
+	}
+	if data.forecast != want {
+		t.Errorf("a refused form changed the setting: %+v", data.forecast)
+	}
+	if w := postTo(h, "/admin/forecast", curvesForm(nil, "#000000", "#000000", "#000000", "#000000"), "Sec-Fetch-Site: cross-site"); w.Code != 403 {
+		t.Errorf("cross-site post: %d, want 403", w.Code)
 	}
 }
