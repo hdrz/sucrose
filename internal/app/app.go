@@ -118,7 +118,11 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin: nothing goes to other sites, but our own form posts carry
+		// their real Origin. Browsers send no Sec-Fetch-Site over plain HTTP from
+		// another device, and the cross-site check then compares Origin with Host;
+		// no-referrer would make that Origin "null" and every save fail.
+		h.Set("Referrer-Policy", "same-origin")
 		// Ask the browser to show its login dialog, with why.
 		challenge := func(text string) {
 			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)

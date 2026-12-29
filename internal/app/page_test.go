@@ -133,7 +133,7 @@ func TestSecurityHeaders(t *testing.T) {
 	if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
 		t.Errorf("CSP allows inline code: %q", csp)
 	}
-	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Errorf("headers: %v", w.Header())
 	}
 }
@@ -599,5 +599,33 @@ func TestForecastSettingsOnTheAdminPage(t *testing.T) {
 	}
 	if w := postTo(h, "/admin/forecast", curvesForm(nil, "#000000", "#000000", "#000000", "#000000"), "Sec-Fetch-Site: cross-site"); w.Code != 403 {
 		t.Errorf("cross-site post: %d, want 403", w.Code)
+	}
+}
+
+// Over plain HTTP from another device (a phone on the home network) browsers
+// send no Sec-Fetch-Site, so the cross-site check compares Origin with Host.
+// Referrer-Policy same-origin lets a form post carry its real Origin there (with
+// no-referrer, browsers send "Origin: null", and saving was refused).
+func TestFormPostOverPlainHTTPFromAnotherDevice(t *testing.T) {
+	h, _ := newPage(t)
+	if p := get(h, "/admin").Header().Get("Referrer-Policy"); p != "same-origin" {
+		t.Errorf("Referrer-Policy %q, want same-origin", p)
+	}
+	form := curvesForm([]string{"iob"}, "#1e88e5", "#fb8c00", "#c9bd60", "#00d2d2")
+	r := httptest.NewRequest("POST", "http://192.168.1.23:8081/admin/forecast", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "http://192.168.1.23:8081")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 303 {
+		t.Errorf("same origin, no Sec-Fetch-Site: %d %s, want 303", w.Code, w.Body)
+	}
+	r = httptest.NewRequest("POST", "http://192.168.1.23:8081/admin/forecast", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "http://evil.example")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Errorf("another site's origin: %d, want 403", w.Code)
 	}
 }
