@@ -12,7 +12,7 @@ import (
 )
 
 // latestVersion is the number of the newest migration. Bump it with every new
-// migration (see docs/LESSONS.md).
+// migration.
 const latestVersion = 1
 
 // openTemp opens a store on a fresh file in a temporary directory.

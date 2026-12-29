@@ -391,7 +391,7 @@ func TestUserDelete(t *testing.T) {
 
 func TestServeClosesDatabaseOnSIGTERM(t *testing.T) {
 	// Until the database is closed, changes may sit only in the -wal side file
-	// (docs/LESSONS.md). A clean close checkpoints and removes it.
+	// (SQLite WAL mode). A clean close checkpoints and removes it.
 	db := tempDB(t)
 	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
