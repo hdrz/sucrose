@@ -89,6 +89,9 @@ svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width:
 .figs .carbs { border-radius: 50% } .figs .smb { width: 3px; opacity: 1 } /* keys shaped like the marks on the graph */
 .lane .key { margin: 0 6px 0 12px }
 .tir { display: flex; gap: 2px; height: 14px; margin-top: 16px }
+/* the hover text shown on a tap (phones) */
+.tip { position: absolute; z-index: 30; display: grid; gap: 1px; padding: 6px 10px; border-radius: 8px; background: var(--fg); color: var(--bg); font-size: 14px; pointer-events: none; white-space: nowrap }
+.tip b { font-weight: 700 } .tip span { font-weight: 400 }
 .tir i { min-width: 2px }
 .tir i:first-child { border-radius: 4px 0 0 4px } .tir i:last-child { border-radius: 0 4px 4px 0 } .tir i:only-child { border-radius: 4px }
 .tir.big { height: 30px; margin: 0 0 14px }

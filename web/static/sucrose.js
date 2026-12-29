@@ -96,6 +96,27 @@ function tirBar(node, st) {
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
 }
 
+/* A phone has no hover, so the hover texts (title) also show on a tap: on a
+   time-in-range bar every part (its parts can be too thin to hit, so the one
+   tapped is bold), elsewhere the element's own text. Another tap, scrolling or
+   4 seconds hide it. A mouse keeps the browser's own hover text. */
+const tip = el("div", { className: "tip", role: "status", hidden: true });
+let tipTimer;
+const hideTip = () => { tip.hidden = true; clearTimeout(tipTimer) };
+document.addEventListener("pointerup", e => {
+  if (e.pointerType === "mouse") return;
+  const bar = e.target.closest(".tir"), one = e.target.closest("[title]");
+  const parts = bar ? [...bar.children].filter(i => i.title) : one && one.title ? [one] : [];
+  if (!parts.length) return hideTip();
+  tip.replaceChildren(...parts.map(i => el(i === e.target && parts.length > 1 ? "b" : "span", {}, i.title)));
+  if (!tip.isConnected) document.body.append(tip);
+  tip.hidden = false;
+  const r = (bar || one).getBoundingClientRect(), w = tip.offsetWidth;
+  Object.assign(tip.style, { left: scrollX + Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + "px", top: scrollY + r.bottom + 8 + "px" });
+  clearTimeout(tipTimer); tipTimer = setTimeout(hideTip, 4000);
+});
+addEventListener("scroll", hideTip, { passive: true });
+
 /* ---------- drawing shared by all charts ---------- */
 const FONT = "system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif", dpr = () => devicePixelRatio || 1;
 
