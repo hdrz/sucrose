@@ -109,3 +109,8 @@ test("forecast: a curve's value at a moment, from its 5-minute steps", () => {
   assert.equal(lib.forecastAt(c, 1000 + 900), null); // after the end
   assert.equal(lib.forecastAt(c, 800), null);        // before it starts
 });
+
+test("forecast: its end is the last step of the longest curve", () => {
+  assert.equal(lib.forecastEnd([{ at: 1000, values: [1, 2, 3] }, { at: 1000, values: Array(48).fill(1) }]), 1000 + 47 * 300);
+  assert.equal(lib.forecastEnd([]), 0);
+});

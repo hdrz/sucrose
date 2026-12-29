@@ -396,8 +396,10 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   - Drawing: regular dashed lines (drawn on the canvas, so the glucose line and its
     gaps are untouched). With a forecast to draw, the live view keeps its length and
     a third of it, at most 4 hours, comes after now, shaded faintly: 3 h = 2 h + 1 h,
-    6 h = 4 + 2, 12 h = 8 + 4, 24 h = 20 + 4. Dragging can go up to the forecast's
-    end. Over the forecast the readout shows each curve's value. Past days: none.
+    6 h = 4 + 2, 12 h = 8 + 4, 24 h = 20 + 4. That is only the starting position:
+    dragging and › go on to the forecast's end in every range (maintainer,
+    2026-12-29); past the starting position the view no longer follows now ("Now"
+    goes back), but is still redrawn every 30 s. Over the forecast the readout shows each curve's value. Past days: none.
   - `demo-forecast.sh` uploads a fresh AAPS-like forecast through the API, as
     demo.db's device status is days old.
 - **Date chooser** (maintainer, 2026-12-29): one month calendar of our own, on the

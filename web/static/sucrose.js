@@ -107,12 +107,14 @@ const curvesOf = (status, dark, now) => {
     return { key: k, name: d.name, color, at: f.at, values: f[k] };
   });
 };
+// forecastEnd: the time of the last step of the longest curve (0 without curves).
+const forecastEnd = list => Math.max(0, ...list.map(c => c.at + (c.values.length - 1) * 300));
 // forecastAt: a curve's value at t (unix s), from the nearest 5-minute step; null outside it.
 const forecastAt = (c, t) => { const i = Math.round((t - c.at) / 300); return i >= 0 && i < c.values.length ? c.values[i] : null };
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt, forecastEnd }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -261,9 +263,12 @@ function drawNow() {
 let hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12), live = true, win = { from: 0, to: 0 }, data = NONE, shown = NONE, chart, panning = false, ticket = 0, failed = "";
 const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 const curves = () => curvesOf(status, isDark(), nowSec());
-// edgeFor: the furthest right a view of w seconds can go: now, or the end of the
-// room for the forecast when there is one to draw.
-const edgeFor = w => nowSec() + (curves().length ? aheadOf(w) : 0);
+// liveEnd: where the live view of w seconds ends: now, or with a forecast to draw,
+// a third of the view after now (at most 4 hours). Only the starting position:
+// rightEnd is as far as dragging and the › button go, the end of the forecast.
+const liveEnd = w => nowSec() + (curves().length ? aheadOf(w) : 0);
+const rightEnd = w => Math.max(liveEnd(w), forecastEnd(curves()));
+const atLive = w => Math.abs(win.to - liveEnd(w)) < 60;
 // The area after now, faintly shaded, and the forecast curves as dashed lines.
 function paintFuture(u) {
   const { ctx, bbox: b } = u, x = u.valToPos(nowSec(), "x", true);
@@ -415,8 +420,8 @@ function dragToPan(box, u) {
     const dx = e.clientX - down.x, w = win.to - win.from;
     if (!panning && Math.abs(dx) < 8) return;
     if (!panning) { panning = true; box.classList.add("panning"); try { u.over.setPointerCapture(e.pointerId) } catch {} hideX(u) }
-    const from = Math.min(edgeFor(w) - w, down.from - dx / u.over.clientWidth * w);
-    win = { from, to: from + w }; live = win.to > edgeFor(w) - 60;
+    const from = Math.min(rightEnd(w) - w, down.from - dx / u.over.clientWidth * w);
+    win = { from, to: from + w }; live = atLive(w); // dragged past the live position into the forecast: no longer following now
     u.setScale("x", { min: win.from, max: win.to }); drawReadout(u);
   });
   const end = e => {
@@ -428,7 +433,7 @@ function dragToPan(box, u) {
 }
 async function loadChart() {
   const mine = ++ticket, w = live ? hours * 3600 : win.to - win.from;
-  if (live) { const e = edgeFor(w); win = { from: e - w, to: e } }
+  if (live) { const e = liveEnd(w); win = { from: e - w, to: e } }
   try { // one window extra on each side, so a drag has something to show
     const d = await loadRange(win.from - w, Math.min(nowSec() + 60, win.to + w));
     if (mine !== ticket || panning) return;
@@ -440,7 +445,7 @@ function drawWindow() {
   shown = within(data, win.from, win.to);
   const st = stats(shown.glucose);
   press("hours", live || win.to - win.from === hours * 3600 ? hours : "");
-  $("next").disabled = $("toNow").disabled = live;
+  $("toNow").disabled = live; $("next").disabled = win.to >= rightEnd(win.to - win.from) - 60;
   $("winTitle").textContent = winLabel();
   $("winFigs").replaceChildren(
     fig("In range", st ? pct(st.share.target) : "–"), fig("Average", st ? gl(st.mean) : "–", unitName()), fig("Variation", st ? pct(st.cv) : "–", "CV"),
@@ -456,7 +461,13 @@ function drawLog() {
 }
 const showDate = d => { win = { from: sec(d), to: sec(midnight(d, 1)) }; live = false; hours = 24; loadChart() };
 const goNow = () => { live = true; loadChart() };
-const shift = dir => { const w = win.to - win.from; let from = win.from + dir * w; if (from + w >= edgeFor(w)) return goNow(); win = { from, to: from + w }; live = false; loadChart() };
+const shift = dir => {
+  const w = win.to - win.from, from0 = win.from + dir * w;
+  if (dir > 0 && win.to < liveEnd(w) - 60 && from0 + w >= liveEnd(w)) return goNow(); // from the past, stop at now first
+  const from = Math.min(from0, rightEnd(w) - w);
+  win = { from, to: from + w }; live = atLive(w); if (live) return goNow();
+  loadChart();
+};
 
 /* ---------- days ---------- */
 let daysShown = 12, daysEnd = null, minis = [], days; // daysEnd: the last day shown; null for today
@@ -721,7 +732,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { re
 let lastW = innerWidth, timer;
 addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
 addEventListener("hashchange", () => { scrollTo(0, 0); loadRanges().then(route) });
-const tick = () => { if (view !== "now" || document.hidden) return; loadProfile(); loadNow().then(() => { if (live && !panning) loadChart() }) }; // the status first: it holds the forecast
+const tick = () => { if (view !== "now" || document.hidden) return; loadProfile(); loadNow().then(() => { if ((live || win.to > nowSec()) && !panning) loadChart() }) }; // the status first: it holds the forecast; a view into the forecast is redrawn too
 setInterval(tick, 30000); document.addEventListener("visibilitychange", tick); // fresh as soon as the phone is unlocked
 
 $("sampleNote").hidden = !window.SAMPLE;
