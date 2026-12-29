@@ -9,7 +9,7 @@ Status: early development.
 > [!WARNING]
 > This code is meant to be used by someone who understands the risks of using your
 > own software for diabetes management. If you use this code to build your own
-> `sucrose` app, you take full responsibility.
+> `sucrose` app, **you take full responsibility**.
 > I suggest you read the docs in `docs/` dir, read the source, and try to understand
 > as much as you can.
 
