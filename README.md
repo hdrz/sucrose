@@ -107,7 +107,8 @@ sucrose serve -db /var/lib/sucrose/sucrose.db -addr unix:/run/sucrose/sucrose.so
 
 **[docs/deploy.md](docs/deploy.md)** is the step-by-step guide for a new a cloud provider
 server (sucrose.example.org), with the files in `deploy/`: `Caddyfile`, `sucrose.service`,
-and `sucrose-daily.service` / `.timer` (every night at 03:30: prune, then backup).
+`sucrose-backup.service` / `.timer` (every night at 03:30) and `sucrose-prune.service` /
+`.timer` (Sundays at 03:00).
 
 ## Backup and old data
 

@@ -1,0 +1,23 @@
+# Backs up the database (docs/deploy.md). Started every night by
+# sucrose-backup.timer; run it by hand with: systemctl start sucrose-backup
+# Its output: journalctl -u sucrose-backup
+
+[Unit]
+Description=sucrose backup (a checked copy, the newest 14 kept)
+After=sucrose.service
+
+[Service]
+Type=oneshot
+User=sucrose
+Group=sucrose
+Environment=TZ=Europe/Berlin
+StateDirectory=sucrose
+StateDirectoryMode=0700
+ExecStart=/opt/sucrose/sucrose backup -db /var/lib/sucrose/sucrose.db -dir /var/lib/sucrose/backups -keep 14
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX

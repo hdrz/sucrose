@@ -433,7 +433,9 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   status older than N days are removed. Profiles, food and settings are never
   removed (small; the newest profile must stay). One audit row per run
   (`retention.prune`, with the counts and rules), then `PRAGMA optimize`.
-- Both run daily from `sucrose-daily.timer` (03:30; prune, then backup).
+- Timers (maintainer, 2026-12-29): the backup every night (`sucrose-backup.timer`,
+  03:30), the prune once a week (`sucrose-prune.timer`, Sundays 03:00, before that
+  night's backup). Separate units, so each has its own journal and can be run by hand.
 - Updates: build the release, copy the binary, `systemctl restart sucrose`;
   migrations run at start. Monitoring: systemd restarts on a crash;
   `/api/v3/version` answers without login for an uptime check.

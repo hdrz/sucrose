@@ -2,8 +2,8 @@
 #   useradd --system --home /var/lib/sucrose --shell /usr/sbin/nologin sucrose
 #   usermod -aG sucrose caddy && systemctl restart caddy   # lets Caddy reach the socket
 #   install -D -m 755 sucrose-linux-amd64 /opt/sucrose/sucrose
-#   cp sucrose.service sucrose-daily.service sucrose-daily.timer /etc/systemd/system/
-#   systemctl daemon-reload && systemctl enable --now sucrose sucrose-daily.timer
+#   cp sucrose.service sucrose-backup.* sucrose-prune.* /etc/systemd/system/
+#   systemctl daemon-reload && systemctl enable --now sucrose sucrose-backup.timer sucrose-prune.timer
 #
 # Commands (user add, subject add, set-secret, backup, prune) must run as the same
 # user, so SQLite's side files stay writable by the service:
