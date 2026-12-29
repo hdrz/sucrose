@@ -2,6 +2,7 @@ package app_test
 
 import (
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -28,6 +29,8 @@ type fakeData struct {
 	switches   [][]byte
 	logAsked   string
 	quarters   []int64
+	forecast   store.ForecastSettings
+	forecastBy string
 	size       int64
 }
 
@@ -57,10 +60,15 @@ func (f *fakeData) SetRanges(r store.Ranges, who string) error {
 	f.ranges, f.setBy = r, who
 	return nil
 }
-func (f *fakeData) LatestProfile() ([]byte, error)     { return f.profile, nil }
-func (f *fakeData) ProfileSwitches() ([][]byte, error) { return f.switches, nil }
-func (f *fakeData) DataQuarters() ([]int64, error)     { return f.quarters, nil }
-func (f *fakeData) DatabaseSize() (int64, error)       { return f.size, nil }
+func (f *fakeData) LatestProfile() ([]byte, error)                    { return f.profile, nil }
+func (f *fakeData) ProfileSwitches() ([][]byte, error)                { return f.switches, nil }
+func (f *fakeData) DataQuarters() ([]int64, error)                    { return f.quarters, nil }
+func (f *fakeData) ForecastSettings() (store.ForecastSettings, error) { return f.forecast, nil }
+func (f *fakeData) SetForecastSettings(s store.ForecastSettings, who string) error {
+	f.forecast, f.forecastBy = s, who
+	return nil
+}
+func (f *fakeData) DatabaseSize() (int64, error) { return f.size, nil }
 func (f *fakeData) AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error) {
 	f.logAsked = fmt.Sprint(before, " ", limit, " ", kind)
 	return []store.AuditEntry{{ID: 7, At: 1798463847337, Who: "cli", Action: "subject.token", Collection: "subjects",
@@ -86,7 +94,8 @@ func newPage(t *testing.T) (http.Handler, *fakeData) {
 		status: []byte(`{"openaps":{"iob":{"iob":1.25},"suggested":{"COB":12,"timestamp":"2026-12-28T11:58:00Z"},
 			"enacted":{"timestamp":"2026-12-28T11:59:00.000Z"}},"pump":{"reservoir":120.5,"battery":{"percent":80}},
 			"uploaderBattery":87}`),
-		ranges: store.DefaultRanges,
+		ranges:   store.DefaultRanges,
+		forecast: store.DefaultForecast,
 	}
 	h := app.New(app.Config{User: fixedUser("alice"), Now: func() time.Time { return pageNow }, Data: data})
 	return h, data
@@ -124,7 +133,7 @@ func TestSecurityHeaders(t *testing.T) {
 	if strings.Contains(csp, "unsafe-inline") || strings.Contains(csp, "unsafe-eval") {
 		t.Errorf("CSP allows inline code: %q", csp)
 	}
-	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "no-referrer" {
+	if w.Header().Get("X-Content-Type-Options") != "nosniff" || w.Header().Get("Referrer-Policy") != "same-origin" {
 		t.Errorf("headers: %v", w.Header())
 	}
 }
@@ -210,13 +219,13 @@ func TestStatus(t *testing.T) {
 	h, data := newPage(t)
 	w := get(h, "/status")
 	want := `{"iob":1.25,"cob":12,"loop":` + strconv.FormatInt(time.Date(2026, 12, 28, 11, 59, 0, 0, time.UTC).Unix(), 10) +
-		`,"reservoir":120.5,"pumpBattery":80,"phoneBattery":87,"trend":"FortyFiveUp"}`
+		`,"reservoir":120.5,"pumpBattery":80,"phoneBattery":87,"trend":"FortyFiveUp",` + defaultCurves + `}`
 	if got := strings.TrimSpace(w.Body.String()); w.Code != 200 || got != want {
 		t.Errorf("/status\n got %s\nwant %s", got, want)
 	}
 	// What is missing is left out.
 	data.status, data.readings = nil, nil
-	if got := strings.TrimSpace(get(h, "/status").Body.String()); got != `{}` {
+	if got := strings.TrimSpace(get(h, "/status").Body.String()); got != `{`+defaultCurves+`}` {
 		t.Errorf("nothing known: %s", got)
 	}
 }
@@ -261,7 +270,7 @@ func TestAdminPage(t *testing.T) {
 			t.Errorf("admin page lacks %s", want)
 		}
 	}
-	if strings.Contains(body, "sample.js") || strings.Contains(body, `value="`) {
+	if strings.Contains(body, "sample.js") || strings.Contains(body, `required value="`) {
 		t.Error("sample data, or values filled in without an error")
 	}
 	w := postAdmin(h, rangesForm("mgdl", "55", "72", "110", "160", "240"))
@@ -481,5 +490,142 @@ func TestUnitSwitchIsOnTheAdminPage(t *testing.T) {
 	admin := get(h, "/admin").Body.String()
 	if !strings.Contains(admin, `id="units"`) || !strings.Contains(admin, `data-v="mmol"`) {
 		t.Error("the admin page has no unit switch")
+	}
+}
+
+// defaultCurves is how /status sends the default forecast settings.
+const defaultCurves = `"curves":{"iob":{"on":true,"color":"#1e88e5"},"cob":{"on":true,"color":"#fb8c00"},` +
+	`"uam":{"on":false,"color":"#c9bd60"},"zt":{"on":false,"color":"#00d2d2"}}`
+
+func TestStatusForecast(t *testing.T) {
+	h, data := newPage(t)
+	forecastOf := func(status string) string {
+		t.Helper()
+		data.status = []byte(status)
+		body := get(h, "/status").Body.String()
+		var answer struct{ Forecast json.RawMessage }
+		if err := json.Unmarshal([]byte(body), &answer); err != nil {
+			t.Fatalf("%v: %s", err, body)
+		}
+		return string(answer.Forecast)
+	}
+	at := strconv.FormatInt(time.Date(2026, 12, 28, 11, 58, 0, 0, time.UTC).Unix(), 10)
+
+	// AAPS's curves are in suggested.predBGs, from suggested.timestamp; aCOB (old AMA) is left out.
+	got := forecastOf(`{"openaps":{"suggested":{"timestamp":"2026-12-28T11:58:00Z",
+		"predBGs":{"IOB":[121,118,115],"COB":[121,125,131],"aCOB":[1,2],"ZT":[121,110]}}}}`)
+	if want := `{"at":` + at + `,"iob":[121,118,115],"cob":[121,125,131],"zt":[121,110]}`; got != want {
+		t.Errorf("suggested:\n got %s\nwant %s", got, want)
+	}
+	// When the loop acted, enacted carries the newer curves.
+	got = forecastOf(`{"openaps":{"suggested":{"timestamp":"2026-12-28T11:53:00Z","predBGs":{"IOB":[1]}},
+		"enacted":{"timestamp":"2026-12-28T11:58:00.000Z","predBGs":{"IOB":[121,119],"UAM":[121,124]}}}}`)
+	if want := `{"at":` + at + `,"iob":[121,119],"uam":[121,124]}`; got != want {
+		t.Errorf("enacted:\n got %s\nwant %s", got, want)
+	}
+	// A curve with something that is not a number is left out.
+	got = forecastOf(`{"openaps":{"suggested":{"timestamp":"2026-12-28T11:58:00Z","predBGs":{"IOB":[121,"x"],"COB":[121]}}}}`)
+	if want := `{"at":` + at + `,"cob":[121]}`; got != want {
+		t.Errorf("odd value:\n got %s\nwant %s", got, want)
+	}
+	// Older than 15 minutes (the loop has stopped), no curves, or no time: no forecast.
+	for _, status := range []string{
+		`{"openaps":{"suggested":{"timestamp":"2026-12-28T11:44:59Z","predBGs":{"IOB":[121]}}}}`,
+		`{"openaps":{"suggested":{"timestamp":"2026-12-28T11:58:00Z"}}}`,
+		`{"openaps":{"suggested":{"predBGs":{"IOB":[121]}}}}`,
+		`not json`,
+	} {
+		if got := forecastOf(status); got != "" {
+			t.Errorf("%s: forecast %s, want none", status, got)
+		}
+	}
+}
+
+func postTo(h http.Handler, path string, form url.Values, headers ...string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest("POST", path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, hdr := range headers {
+		name, value, _ := strings.Cut(hdr, ": ")
+		r.Header.Set(name, value)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	return w
+}
+
+func curvesForm(on []string, colors ...string) url.Values {
+	f := url.Values{}
+	for _, k := range on {
+		f.Set(k, "on")
+	}
+	for i, k := range []string{"iob", "cob", "uam", "zt"} {
+		f.Set(k+"Color", colors[i])
+	}
+	return f
+}
+
+func TestForecastSettingsOnTheAdminPage(t *testing.T) {
+	h, data := newPage(t)
+	body := get(h, "/admin").Body.String()
+	for _, want := range []string{`action="/admin/forecast"`,
+		`name="iob" checked`, `name="cob" checked`, `name="uam">`, `name="zt">`, // IOB and COB on by default
+		`name="iobColor" value="#1e88e5" data-default="#1e88e5"`, `name="ztColor" value="#00d2d2"`} {
+		if !strings.Contains(body, want) {
+			t.Errorf("admin page lacks %s", want)
+		}
+	}
+	w := postTo(h, "/admin/forecast", curvesForm([]string{"iob", "uam"}, "#112233", "#FB8C00", "#c9bd60", "#00d2d2"))
+	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=forecast#forecast" {
+		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	want := store.ForecastSettings{IOB: store.Curve{On: true, Color: "#112233"}, COB: store.Curve{On: false, Color: "#fb8c00"},
+		UAM: store.Curve{On: true, Color: "#c9bd60"}, ZT: store.Curve{On: false, Color: "#00d2d2"}}
+	if data.forecast != want || data.forecastBy != "alice" {
+		t.Errorf("saved %+v by %q", data.forecast, data.forecastBy)
+	}
+	if body := get(h, "/admin?saved=forecast").Body.String(); !strings.Contains(body, `id="curveMessage" class="message" role="status">Saved.</p>`) ||
+		strings.Contains(body, `id="message" class="message" role="status">Saved.`) {
+		t.Error("the saved message is not by the curves")
+	}
+	// A color that is not #rrggbb is refused, and nothing is saved.
+	for _, bad := range []string{"red", "#12345", "#12345g", ""} {
+		w := postTo(h, "/admin/forecast", curvesForm(nil, bad, "#fb8c00", "#c9bd60", "#00d2d2"))
+		if w.Code != 400 || !strings.Contains(w.Body.String(), "colors must be") {
+			t.Errorf("color %q: %d", bad, w.Code)
+		}
+	}
+	if data.forecast != want {
+		t.Errorf("a refused form changed the setting: %+v", data.forecast)
+	}
+	if w := postTo(h, "/admin/forecast", curvesForm(nil, "#000000", "#000000", "#000000", "#000000"), "Sec-Fetch-Site: cross-site"); w.Code != 403 {
+		t.Errorf("cross-site post: %d, want 403", w.Code)
+	}
+}
+
+// Over plain HTTP from another device (a phone on the home network) browsers
+// send no Sec-Fetch-Site, so the cross-site check compares Origin with Host.
+// Referrer-Policy same-origin lets a form post carry its real Origin there (with
+// no-referrer, browsers send "Origin: null", and saving was refused).
+func TestFormPostOverPlainHTTPFromAnotherDevice(t *testing.T) {
+	h, _ := newPage(t)
+	if p := get(h, "/admin").Header().Get("Referrer-Policy"); p != "same-origin" {
+		t.Errorf("Referrer-Policy %q, want same-origin", p)
+	}
+	form := curvesForm([]string{"iob"}, "#1e88e5", "#fb8c00", "#c9bd60", "#00d2d2")
+	r := httptest.NewRequest("POST", "http://192.168.1.23:8081/admin/forecast", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "http://192.168.1.23:8081")
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 303 {
+		t.Errorf("same origin, no Sec-Fetch-Site: %d %s, want 303", w.Code, w.Body)
+	}
+	r = httptest.NewRequest("POST", "http://192.168.1.23:8081/admin/forecast", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Origin", "http://evil.example")
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, r)
+	if w.Code != 403 {
+		t.Errorf("another site's origin: %d, want 403", w.Code)
 	}
 }

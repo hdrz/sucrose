@@ -40,6 +40,14 @@
     <div class="step"><button class="btn main" type="submit">Save ranges</button><button class="btn" type="button" id="defaults">Use defaults</button></div>
     <p class="note">The four limits default to the 2019 international consensus. The target level is only the dashed line on the graphs. It doesn't change your targets in AAPS.</p>
   </form>
+  <form method="post" action="/admin/forecast" id="curveForm" class="curves">
+    <h2 id="forecast">Forecast curves</h2>
+    <p class="note">What the loop expects, drawn as dashed lines after "now" on the Timeline. AAPS sends each curve only when it applies.</p>
+    <!-- The server writes its error or "Saved." into this paragraph. -->
+    <p id="curveMessage" class="message" role="status">{{.CurveMessage}}</p>
+    {{range .Curves}}<label><input type="checkbox" name="{{.Key}}"{{if .On}} checked{{end}}><span><b>{{.Name}}</b> <small>{{.About}}</small></span><input type="color" name="{{.Key}}Color" value="{{.Color}}" data-default="{{.Default}}" aria-label="{{.Name}} color"></label>
+    {{end}}<div class="step"><button class="btn main" type="submit">Save curves</button><button class="btn" type="button" id="curveDefaults">Use default colors</button></div>
+  </form>
 </main>
 
 <main class="wrap" id="view-profile" hidden>

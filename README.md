@@ -40,12 +40,18 @@ login instead, add a user and leave out `-dev-user`:
 
 ## The web page
 
-`/` shows the daily view: the current glucose with its trend, a graph of the last
-hours (3 h to 7 days) with carbs and boluses, and the loop's status (IOB, COB, pump,
-phone). The unit (mg/dL or mmol/L) and the time range are remembered per browser.
-`/admin` sets the glucose ranges (very low, low, high, very high, and the target line
-on the graphs; the same for every browser), shows the AAPS profile in use (read only;
-change it in AAPS) and the log of every change. Every page needs the login.
+`/` shows the Timeline: the current glucose with its trend, a graph of the last
+hours (3 h to 7 days) with carbs and boluses, the loop's forecast curves after "now",
+and the loop's status (IOB, COB, pump, phone). Days shows each day small; Statistics
+the figures of 7 to 90 days. `/admin` sets the unit (mg/dL or mmol/L, per browser),
+the glucose ranges (very low, low, high, very high, and the target line on the
+graphs) and which forecast curves to draw in which colors (both the same for every
+browser); it shows the AAPS profile in use (read only; change it in AAPS) and the log
+of every change. Every page needs the login.
+
+To see the forecast with `demo.db` (its device status is days old, and only a
+forecast from the last 15 minutes is drawn): `source ./starter.sh`, then
+`./demo-forecast.sh`.
 
 ## Users
 

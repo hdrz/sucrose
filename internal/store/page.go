@@ -1,7 +1,7 @@
 package store
 
 // What the web page reads (docs/design.md, "Web page"): readings, treatments,
-// the latest device status and the range setting.
+// the latest device status, the range and forecast settings.
 
 import (
 	"database/sql"
@@ -28,16 +28,8 @@ var DefaultRanges = Ranges{VeryLow: 54, Low: 70, Target: DefaultTarget, High: 18
 
 // Ranges returns the range setting, or DefaultRanges when none is set.
 func (s *Store) Ranges() (Ranges, error) {
-	var value string
-	err := s.db.QueryRow("SELECT value FROM config WHERE name = 'ranges'").Scan(&value)
-	if errors.Is(err, sql.ErrNoRows) {
-		return DefaultRanges, nil
-	}
-	if err != nil {
-		return Ranges{}, err
-	}
-	var r Ranges
-	err = json.Unmarshal([]byte(value), &r)
+	r := DefaultRanges
+	err := s.config("ranges", &r)
 	if r.Target == 0 { // saved before the target existed
 		r.Target = DefaultTarget
 	}
@@ -47,21 +39,79 @@ func (s *Store) Ranges() (Ranges, error) {
 // SetRanges stores the range setting (checked by the caller), audited as
 // config.ranges with before and after.
 func (s *Store) SetRanges(r Ranges, who string) error {
-	after, err := json.Marshal(r)
+	return s.setConfig("ranges", r, who)
+}
+
+// Curve is one forecast curve's setting on the Timeline.
+type Curve struct {
+	On    bool   `json:"on"`
+	Color string `json:"color"` // #rrggbb
+}
+
+// ForecastSettings are the Timeline's forecast curves, as AAPS calls them:
+// IOB (insulin only), COB (with carbs), UAM (unannounced meals) and ZT (zero
+// temp: if the loop stopped all basal now).
+type ForecastSettings struct {
+	IOB Curve `json:"iob"`
+	COB Curve `json:"cob"`
+	UAM Curve `json:"uam"`
+	ZT  Curve `json:"zt"`
+}
+
+// DefaultForecast: IOB and COB on, in AAPS's own colors (Nightscout uses the same).
+var DefaultForecast = ForecastSettings{
+	IOB: Curve{On: true, Color: "#1e88e5"},
+	COB: Curve{On: true, Color: "#fb8c00"},
+	UAM: Curve{On: false, Color: "#c9bd60"},
+	ZT:  Curve{On: false, Color: "#00d2d2"},
+}
+
+// ForecastSettings returns the forecast curve setting, or DefaultForecast.
+func (s *Store) ForecastSettings() (ForecastSettings, error) {
+	f := DefaultForecast
+	err := s.config("forecast", &f)
+	return f, err
+}
+
+// SetForecastSettings stores the forecast curve setting (checked by the
+// caller), audited as config.forecast with before and after.
+func (s *Store) SetForecastSettings(f ForecastSettings, who string) error {
+	return s.setConfig("forecast", f, who)
+}
+
+// config reads the setting name into v, which holds the default: a setting
+// never saved leaves v as it is. (v is a pointer, so json.Unmarshal can fill
+// in the caller's variable.)
+func (s *Store) config(name string, v any) error {
+	var value string
+	err := s.db.QueryRow("SELECT value FROM config WHERE name = ?", name).Scan(&value)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal([]byte(value), v)
+}
+
+// setConfig stores the setting name, audited as config.<name> with before and
+// after, in one transaction.
+func (s *Store) setConfig(name string, v any, who string) error {
+	after, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	return s.inTx(func(tx *sql.Tx) error {
 		var before string
-		err := tx.QueryRow("SELECT value FROM config WHERE name = 'ranges'").Scan(&before)
+		err := tx.QueryRow("SELECT value FROM config WHERE name = ?", name).Scan(&before)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
-		if _, err := tx.Exec(`INSERT INTO config (name, value) VALUES ('ranges', ?)
-			ON CONFLICT (name) DO UPDATE SET value = excluded.value`, string(after)); err != nil {
+		if _, err := tx.Exec(`INSERT INTO config (name, value) VALUES (?, ?)
+			ON CONFLICT (name) DO UPDATE SET value = excluded.value`, name, string(after)); err != nil {
 			return err
 		}
-		return audit(tx, who, "config.ranges", "config", "ranges", before, string(after))
+		return audit(tx, who, "config."+name, "config", name, before, string(after))
 	})
 }
 

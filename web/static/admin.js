@@ -67,6 +67,8 @@ async function showRanges() {
 }
 form.addEventListener("input", check);
 $("defaults").addEventListener("click", () => fill(DEFAULTS));
+// The forecast curves: "Use default colors" fills them in; Save sends them.
+$("curveDefaults").addEventListener("click", () => { for (const c of $("curveForm").querySelectorAll("input[type=color]")) c.value = c.dataset.default });
 
 /* ---------- profile ---------- */
 let P, which = "", plots = [];
@@ -185,7 +187,7 @@ function sentence(e) {
   const d = { ...(e.before || {}), ...(e.after || {}) }, n = d.name || d.subject || d.user || e.identifier || "someone", role = d.role ? ` (${d.role})` : "";
   if (VERB[e.action]) return `${VERB[e.action]} ${docName(e)}`;
   return { "user.add": `added the user ${n}${role}`, "user.password": `changed the password of ${n}`, "user.delete": `deleted the user ${n}`, "subject.add": `added the device ${n}${role}`, "subject.token": `gave ${n} a new token`, "subject.delete": `deleted the device ${n}`,
-    "secret.set": "set the v1 secret", "secret.clear": "removed the v1 secret", "key.create": "created the server key", "config.ranges": "changed the glucose ranges" }[e.action] || `did ${e.action}`;
+    "secret.set": "set the v1 secret", "secret.clear": "removed the v1 secret", "key.create": "created the server key", "config.ranges": "changed the glucose ranges", "config.forecast": "changed the forecast curves" }[e.action] || `did ${e.action}`;
 }
 // A document as path → text, looking inside nested objects and JSON kept as text (profileJson and the like).
 function flat(v, path = "", out = new Map()) {

@@ -32,6 +32,8 @@ type Data interface {
 	ProfileSwitches() ([][]byte, error)
 	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
 	DataQuarters() ([]int64, error)
+	ForecastSettings() (store.ForecastSettings, error)
+	SetForecastSettings(f store.ForecastSettings, who string) error
 	DatabaseSize() (int64, error)
 }
 
@@ -91,6 +93,7 @@ func New(cfg Config) http.Handler {
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
 	mux.Handle("POST /admin", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveAdmin)))
+	mux.Handle("POST /admin/forecast", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveForecast)))
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { // its old address
 		http.Redirect(w, r, "/admin", http.StatusMovedPermanently)
 	})
@@ -115,7 +118,11 @@ func (p *pages) loginRequired(next http.Handler) http.Handler {
 		h := w.Header()
 		h.Set("Content-Security-Policy", contentSecurityPolicy)
 		h.Set("X-Content-Type-Options", "nosniff")
-		h.Set("Referrer-Policy", "no-referrer")
+		// same-origin: nothing goes to other sites, but our own form posts carry
+		// their real Origin. Browsers send no Sec-Fetch-Site over plain HTTP from
+		// another device, and the cross-site check then compares Origin with Host;
+		// no-referrer would make that Origin "null" and every save fail.
+		h.Set("Referrer-Policy", "same-origin")
 		// Ask the browser to show its login dialog, with why.
 		challenge := func(text string) {
 			h.Set("WWW-Authenticate", `Basic realm="sucrose"`)

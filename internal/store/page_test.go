@@ -196,3 +196,34 @@ func TestDataQuarters(t *testing.T) {
 		}
 	}
 }
+
+func TestForecastSettingsDefaultThenSetAndAudited(t *testing.T) {
+	st, path := openTemp(t)
+	f, err := st.ForecastSettings()
+	want := store.ForecastSettings{
+		IOB: store.Curve{On: true, Color: "#1e88e5"}, COB: store.Curve{On: true, Color: "#fb8c00"},
+		UAM: store.Curve{On: false, Color: "#c9bd60"}, ZT: store.Curve{On: false, Color: "#00d2d2"},
+	}
+	if err != nil || f != want || f != store.DefaultForecast {
+		t.Fatalf("default: %+v %v", f, err)
+	}
+	set := store.ForecastSettings{
+		IOB: store.Curve{On: false, Color: "#112233"}, COB: store.Curve{On: true, Color: "#fb8c00"},
+		UAM: store.Curve{On: true, Color: "#c9bd60"}, ZT: store.Curve{On: false, Color: "#00d2d2"},
+	}
+	if err := st.SetForecastSettings(set, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.ForecastSettings(); got != set {
+		t.Errorf("after set: %+v", got)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "config.forecast" || rows[0].who != "alice" || rows[0].before != "" ||
+		!strings.Contains(rows[0].after, `"uam":{"on":true,"color":"#c9bd60"}`) {
+		t.Errorf("audit: %+v", rows)
+	}
+	// The ranges are a separate setting.
+	if r, _ := st.Ranges(); r != store.DefaultRanges {
+		t.Errorf("ranges changed: %+v", r)
+	}
+}

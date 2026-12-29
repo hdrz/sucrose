@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"math"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -29,24 +30,81 @@ type adminView struct {
 	Message string
 	Values  map[string]string // form field → text; nil to let the script load /ranges
 	Size    string            // the database size, "12.3 MB"; "" when unknown
+
+	Curves       []curveView // the forecast curves form
+	CurveMessage string      // its error or "Saved."
 }
 
-// view is the page's view for a request: the user and the database size. The
-// size is only shown, so an error leaves it out instead of failing the page.
+// curveView is one row of the forecast curves form.
+type curveView struct {
+	Key, Name, About string
+	On               bool
+	Color, Default   string // #rrggbb
+}
+
+// curveRows lists the curves as the form shows them.
+func curveRows(f store.ForecastSettings) []curveView {
+	d := store.DefaultForecast
+	return []curveView{
+		{"iob", "IOB", "insulin only", f.IOB.On, f.IOB.Color, d.IOB.Color},
+		{"cob", "COB", "with the carbs on board", f.COB.On, f.COB.Color, d.COB.Color},
+		{"uam", "UAM", "unannounced meal: a rise without carbs entered", f.UAM.On, f.UAM.Color, d.UAM.Color},
+		{"zt", "ZT", "zero temp: if the loop stopped all basal now", f.ZT.On, f.ZT.Color, d.ZT.Color},
+	}
+}
+
+// view is the page's view for a request: the user, the database size and the
+// forecast settings. The size is only shown, so an error leaves it out; the
+// settings fall back to the defaults with a note, so the page still opens.
 func (p *pages) view(r *http.Request) adminView {
 	v := adminView{User: p.User(r)}
 	if n, err := p.Data.DatabaseSize(); err == nil {
 		v.Size = fmt.Sprintf("%.1f MB", float64(n)/1e6)
 	}
+	f, err := p.Data.ForecastSettings()
+	if err != nil {
+		f, v.CurveMessage = store.DefaultForecast, "Your forecast settings could not be loaded; these are the defaults. Reload before you change anything."
+	}
+	v.Curves = curveRows(f)
 	return v
 }
 
 func (p *pages) admin(w http.ResponseWriter, r *http.Request) {
 	v := p.view(r)
-	if r.URL.Query().Get("saved") == "1" {
+	switch r.URL.Query().Get("saved") {
+	case "1":
 		v.Message = "Saved."
+	case "forecast":
+		v.CurveMessage = "Saved."
 	}
 	render(w, http.StatusOK, "admin.html", v)
+}
+
+// colorPattern is a color as the browser's color input sends it.
+var colorPattern = regexp.MustCompile(`^#[0-9a-f]{6}$`)
+
+// saveForecast takes the forecast curves form: for each curve a checkbox
+// (sent only when ticked) and a color.
+func (p *pages) saveForecast(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.ParseForm() // a body that is too big leaves the fields empty, so the colors are refused below
+	read := func(key string) store.Curve {
+		return store.Curve{On: r.PostForm.Get(key) == "on", Color: strings.ToLower(r.PostForm.Get(key + "Color"))}
+	}
+	f := store.ForecastSettings{IOB: read("iob"), COB: read("cob"), UAM: read("uam"), ZT: read("zt")}
+	for _, c := range []store.Curve{f.IOB, f.COB, f.UAM, f.ZT} {
+		if !colorPattern.MatchString(c.Color) {
+			v := p.view(r)
+			v.Curves, v.CurveMessage = curveRows(f), "The colors must be written as #rrggbb."
+			render(w, http.StatusBadRequest, "admin.html", v)
+			return
+		}
+	}
+	if err := p.Data.SetForecastSettings(f, p.User(r)); err != nil {
+		internalError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/admin?saved=forecast#forecast", http.StatusSeeOther)
 }
 
 // saveAdmin takes the ranges form: five values in the unit named by "unit"
