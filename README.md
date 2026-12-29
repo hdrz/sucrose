@@ -105,6 +105,9 @@ sucrose apiuser add -db FILE parent_xdrip follower
 # in xDrip+: Nightscout Follow URL = https://parent_xdr-0123456789abcdef@sucrose.example.org/
 ```
 
+The token starts with the name, cut to 10 characters and in lower case, as in
+Nightscout: `parent_xdrip` gets `parent_xdr-…`.
+
 xDrip+ also works with a v1 secret, like Nightscout's API_SECRET (but it can only read
 in sucrose). The secret is read from stdin, needs at least 12 characters, and a weak
 one gets a warning:
