@@ -28,6 +28,7 @@ type fakeData struct {
 	switches   [][]byte
 	logAsked   string
 	quarters   []int64
+	size       int64
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -59,6 +60,7 @@ func (f *fakeData) SetRanges(r store.Ranges, who string) error {
 func (f *fakeData) LatestProfile() ([]byte, error)     { return f.profile, nil }
 func (f *fakeData) ProfileSwitches() ([][]byte, error) { return f.switches, nil }
 func (f *fakeData) DataQuarters() ([]int64, error)     { return f.quarters, nil }
+func (f *fakeData) DatabaseSize() (int64, error)       { return f.size, nil }
 func (f *fakeData) AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error) {
 	f.logAsked = fmt.Sprint(before, " ", limit, " ", kind)
 	return []store.AuditEntry{{ID: 7, At: 1798463847337, Who: "cli", Action: "subject.token", Collection: "subjects",
@@ -276,6 +278,10 @@ func TestAdminPage(t *testing.T) {
 	postAdmin(h, rangesForm("mmol", "3.0", "3.9", "", "10.0", "13.9"))
 	if data.ranges != store.DefaultRanges {
 		t.Errorf("from mmol/L without a target: %+v", data.ranges)
+	}
+	data.size = 123_456_789
+	if !strings.Contains(get(h, "/admin").Body.String(), "Database size 123.5 MB") {
+		t.Error("no database size at the bottom")
 	}
 	if w := get(h, "/settings"); w.Code != 301 || w.Header().Get("Location") != "/admin" {
 		t.Errorf("old address: %d %v", w.Code, w.Header())

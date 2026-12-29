@@ -15,6 +15,14 @@ go test ./...
 CGO_ENABLED=0 go build ./cmd/sucrose
 ```
 
+## Commands
+
+`./sucrose` alone lists every command; `./sucrose COMMAND -h` explains one and its
+options (for example `./sucrose backup -h`). Every command needs `-db FILE`. Only
+`serve` creates the database; the others refuse a path that does not exist, so a
+typo cannot make a second, empty database. The sections below show the commands in
+use.
+
 ## Run (development)
 
 ```
@@ -105,4 +113,18 @@ sucrose runs as a systemd service behind Caddy and listens on a Unix socket:
 sucrose serve -db /var/lib/sucrose/sucrose.db -addr unix:/run/sucrose/sucrose.sock
 ```
 
-See `deploy/sucrose.service` and `deploy/Caddyfile` (both untested so far).
+**[docs/deploy.md](docs/deploy.md)** is the step-by-step guide for a new a cloud provider
+server (sucrose.example.org), with the files in `deploy/`: `Caddyfile`, `sucrose.service`,
+`sucrose-backup.service` / `.timer` (every night at 03:30) and `sucrose-prune.service` /
+`.timer` (the 1st of each month at 03:00).
+
+## Backup and old data
+
+| Command | Effect |
+|---|---|
+| `sucrose backup -db FILE -dir FOLDER [-keep 14]` | a checked copy of the database, also while the server runs; the newest 14 are kept; folder and files readable by their owner only |
+| `sucrose prune -db FILE [-devicestatus-days 30] [-deleted-days 90] [-days 0]` | removes device status after 30 days and deleted documents after 90 days; `-days N` also removes entries and treatments older than N days; profiles, food and settings are kept; one log entry per run |
+
+Copy the backups off the server yourself (sucrose makes no outgoing connections).
+Restoring: stop the server, copy a backup over the database, start it
+([docs/deploy.md](docs/deploy.md), step 10).

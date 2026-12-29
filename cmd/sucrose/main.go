@@ -1,13 +1,7 @@
 // Command sucrose is a small Nightscout-compatible server. See docs/design.md.
 //
-// Usage:
-//
-//	sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
-//	sucrose user add -db FILE NAME      (password from stdin)
-//	sucrose user delete -db FILE NAME
-//	sucrose subject add -db FILE NAME ROLE   (prints the access token once)
-//	sucrose subject list|token|delete -db FILE [NAME]
-//	sucrose set-secret|clear-secret -db FILE   (v1 secret for xDrip+, from stdin)
+// Usage: "sucrose" alone lists the commands, "sucrose COMMAND -h" explains one
+// (the texts are in help.go).
 package main
 
 import (
@@ -15,7 +9,6 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"net"
@@ -34,17 +27,6 @@ import (
 	"sucrose/internal/store"
 )
 
-const usage = `usage: sucrose COMMAND
-  sucrose serve -db FILE [-addr unix:PATH | -addr 127.0.0.1:PORT] [-dev-user NAME]
-  sucrose user add -db FILE NAME      (reads the password from stdin; at least 10 characters)
-  sucrose user delete -db FILE NAME
-  sucrose subject add -db FILE NAME ROLE   (ROLE: uploader or follower; prints the access token)
-  sucrose subject list -db FILE
-  sucrose subject token -db FILE NAME      (new access token; the old one stops working)
-  sucrose subject delete -db FILE NAME
-  sucrose set-secret -db FILE              (v1 secret for xDrip+, read from stdin; at least 12 characters)
-  sucrose clear-secret -db FILE`
-
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
 }
@@ -52,33 +34,39 @@ func main() {
 // run is main without the os.Exit, so the exit code is a plain return value.
 func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
+		fmt.Fprintln(stderr, usageText())
 		return 2
 	}
 	switch args[0] {
+	case "-h", "-help", "--help", "help":
+		fmt.Fprintln(stdout, usageText())
+		return 0
 	case "serve":
 		return serve(args[1:], stdout, stderr)
 	case "user":
 		return userCommand(args[1:], stdin, stdout, stderr)
 	case "subject":
 		return subjectCommand(args[1:], stdout, stderr)
+	case "backup":
+		return backupCommand(args[1:], stdout, stderr)
+	case "prune":
+		return pruneCommand(args[1:], stdout, stderr)
 	case "set-secret", "clear-secret":
 		return secretCommand(args[0], args[1:], stdin, stdout, stderr)
 	default:
-		fmt.Fprintf(stderr, "sucrose: unknown command %q\n%s\n", args[0], usage)
+		fmt.Fprintf(stderr, "sucrose: unknown command %q\n%s\n", args[0], usageText())
 		return 2
 	}
 }
 
 // serve runs the HTTP server until SIGINT (Ctrl-C) or SIGTERM (systemd stop).
 func serve(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	addr := fs.String("addr", "127.0.0.1:8080", "listen address: `unix:PATH` (production) or loopback HOST:PORT (development)")
-	dbPath := fs.String("db", "", "SQLite database `FILE` (created if missing)")
+	fs := newFlags("serve", stderr)
+	addr := fs.String("addr", "127.0.0.1:8080", "listen `ADDRESS`: unix:PATH (production) or a loopback HOST:PORT (development)")
+	dbPath := fs.String("db", "", "the database `FILE` (created if missing)")
 	devUser := fs.String("dev-user", "", "development only: treat every request as logged in as `NAME`")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	if code, done := parseFlags(fs, args); done {
+		return code
 	}
 	if *dbPath == "" {
 		fmt.Fprintln(stderr, "sucrose serve: -db FILE is required")
@@ -253,21 +241,29 @@ func listenUnix(path string) (net.Listener, error) {
 	return ln, nil
 }
 
+// openExisting opens the database of a command other than serve. Unlike
+// store.Open it refuses a file that does not exist: a mistyped path would
+// otherwise make a new, empty database that the server never reads.
+func openExisting(path string) (*store.Store, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no database at %s: check the path, or run sucrose serve once to create it", path)
+	}
+	return store.Open(path)
+}
+
 // userCommand handles "sucrose user add|delete -db FILE NAME".
 func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "add" && args[0] != "delete") {
-		fmt.Fprintln(stderr, usage)
-		return 2
+		return showGroup("user", args, stderr)
 	}
 	action := args[0]
-	fs := flag.NewFlagSet("user "+action, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dbPath := fs.String("db", "", "SQLite database `FILE`")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
+	fs := newFlags("user "+action, stderr)
+	dbPath := fs.String("db", "", dbHelp)
+	if code, done := parseFlags(fs, args[1:]); done {
+		return code
 	}
 	if *dbPath == "" || fs.NArg() != 1 {
-		fmt.Fprintln(stderr, usage)
+		fs.Usage()
 		return 2
 	}
 	name := fs.Arg(0)
@@ -277,7 +273,7 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1

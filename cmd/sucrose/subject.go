@@ -2,7 +2,6 @@ package main
 
 import (
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 
@@ -16,23 +15,20 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 	// wantArgs is how many words follow the flags for each action.
 	wantArgs := map[string]int{"add": 2, "list": 0, "token": 1, "delete": 1}
 	if len(args) == 0 {
-		fmt.Fprintln(stderr, usage)
-		return 2
+		return showGroup("subject", args, stderr)
 	}
 	action := args[0]
 	n, known := wantArgs[action]
 	if !known {
-		fmt.Fprintln(stderr, usage)
-		return 2
+		return showGroup("subject", args, stderr)
 	}
-	fs := flag.NewFlagSet("subject "+action, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dbPath := fs.String("db", "", "SQLite database `FILE`")
-	if err := fs.Parse(args[1:]); err != nil {
-		return 2
+	fs := newFlags("subject "+action, stderr)
+	dbPath := fs.String("db", "", dbHelp)
+	if code, done := parseFlags(fs, args[1:]); done {
+		return code
 	}
 	if *dbPath == "" || fs.NArg() != n {
-		fmt.Fprintln(stderr, usage)
+		fs.Usage()
 		return 2
 	}
 
@@ -56,7 +52,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		return fail(err)
 	}

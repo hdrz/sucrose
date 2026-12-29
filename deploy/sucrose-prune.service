@@ -1,0 +1,26 @@
+# Removes old data (docs/deploy.md). Started once a month by sucrose-prune.timer;
+# run it by hand with: systemctl start sucrose-prune
+# Its output: journalctl -u sucrose-prune
+
+[Unit]
+Description=sucrose prune (remove old data)
+After=sucrose.service
+
+[Service]
+Type=oneshot
+User=sucrose
+Group=sucrose
+Environment=TZ=Europe/Berlin
+StateDirectory=sucrose
+StateDirectoryMode=0700
+# Device status after 30 days (only the newest is shown; older ones only explain past
+# loop decisions), deleted documents after 90 days; add "-days N" to also remove
+# entries and treatments older than N days.
+ExecStart=/opt/sucrose/sucrose prune -db /var/lib/sucrose/sucrose.db -devicestatus-days 30 -deleted-days 90
+
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+RestrictAddressFamilies=AF_UNIX

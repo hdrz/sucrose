@@ -32,6 +32,7 @@ type Data interface {
 	ProfileSwitches() ([][]byte, error)
 	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
 	DataQuarters() ([]int64, error)
+	DatabaseSize() (int64, error)
 }
 
 // Config is what the web pages need from the outside world.
