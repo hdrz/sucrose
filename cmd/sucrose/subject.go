@@ -56,7 +56,7 @@ func subjectCommand(args []string, stdout, stderr io.Writer) int {
 		}
 	}
 
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		return fail(err)
 	}

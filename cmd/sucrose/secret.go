@@ -44,7 +44,7 @@ func secretCommand(command string, args []string, stdin io.Reader, stdout, stder
 		}
 	}
 
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		return fail(err)
 	}

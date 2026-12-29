@@ -33,17 +33,17 @@ func backupCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "sucrose: backup:", err)
 		return 1
 	}
+	st, err := openExisting(*dbPath) // first: a wrong path leaves no folder behind
+	if err != nil {
+		return fail(err)
+	}
+	defer st.Close()
 	if err := os.MkdirAll(*dir, 0o700); err != nil {
 		return fail(err)
 	}
 	if err := os.Chmod(*dir, 0o700); err != nil { // also when it existed already
 		return fail(err)
 	}
-	st, err := store.Open(*dbPath)
-	if err != nil {
-		return fail(err)
-	}
-	defer st.Close()
 
 	// Written under a temporary name and renamed when checked, so a backup
 	// that broke halfway never looks like a good one.
@@ -105,7 +105,7 @@ func pruneCommand(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "sucrose: prune: days must be 0 or more")
 		return 2
 	}
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose: prune:", err)
 		return 1

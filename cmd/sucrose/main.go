@@ -261,6 +261,16 @@ func listenUnix(path string) (net.Listener, error) {
 	return ln, nil
 }
 
+// openExisting opens the database of a command other than serve. Unlike
+// store.Open it refuses a file that does not exist: a mistyped path would
+// otherwise make a new, empty database that the server never reads.
+func openExisting(path string) (*store.Store, error) {
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("no database at %s: check the path, or run sucrose serve once to create it", path)
+	}
+	return store.Open(path)
+}
+
 // userCommand handles "sucrose user add|delete -db FILE NAME".
 func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "add" && args[0] != "delete") {
@@ -285,7 +295,7 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	st, err := store.Open(*dbPath)
+	st, err := openExisting(*dbPath)
 	if err != nil {
 		fmt.Fprintln(stderr, "sucrose:", err)
 		return 1

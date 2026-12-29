@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"sucrose/internal/store"
 )
 
 // binary is the path of the sucrose binary built once for all tests in TestMain.
@@ -154,9 +156,52 @@ func runWithInput(t *testing.T, stdin string, args ...string) (int, string, stri
 }
 
 // tempDB returns the path of a not-yet-existing database file in a temp directory.
+// tempDB returns the path of a new, empty database (the commands other than
+// serve need one that exists).
 func tempDB(t *testing.T) string {
 	t.Helper()
-	return filepath.Join(t.TempDir(), "sucrose.db")
+	path := filepath.Join(t.TempDir(), "sucrose.db")
+	st, err := store.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	st.Close()
+	return path
+}
+
+func TestServeCreatesTheDatabase(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "new.db")
+	startServe(t, "-db", path, "-addr", "127.0.0.1:0")
+	if _, err := os.Stat(path); err != nil {
+		t.Errorf("serve did not create %s: %v", path, err)
+	}
+}
+
+// A mistyped path must not make a new, empty database that the server never
+// reads (a token added there would not work; a backup of it would be empty).
+func TestCommandsRefuseAMissingDatabase(t *testing.T) {
+	dir := t.TempDir()
+	missing := filepath.Join(dir, "typo.db")
+	for _, args := range [][]string{
+		{"user", "add", "-db", missing, "alice"},
+		{"user", "delete", "-db", missing, "alice"},
+		{"subject", "add", "-db", missing, "phone", "uploader"},
+		{"subject", "list", "-db", missing},
+		{"subject", "token", "-db", missing, "phone"},
+		{"subject", "delete", "-db", missing, "phone"},
+		{"set-secret", "-db", missing},
+		{"clear-secret", "-db", missing},
+		{"backup", "-db", missing, "-dir", filepath.Join(dir, "backups")},
+		{"prune", "-db", missing},
+	} {
+		code, _, stderr := runWithInput(t, "a-long-enough-password\n", args...)
+		if code != 1 || !strings.Contains(stderr, "no database at "+missing) {
+			t.Errorf("sucrose %v: exit %d, %q; want exit 1 and \"no database at …\"", args, code, stderr)
+		}
+		if entries, _ := os.ReadDir(dir); len(entries) != 0 {
+			t.Fatalf("sucrose %v left %d files behind", args, len(entries))
+		}
+	}
 }
 
 func TestMissingOrUnknownCommandShowsUsage(t *testing.T) {
