@@ -43,10 +43,10 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return 0
 	case "serve":
 		return serve(args[1:], stdout, stderr)
-	case "user":
-		return userCommand(args[1:], stdin, stdout, stderr)
-	case "subject":
-		return subjectCommand(args[1:], stdout, stderr)
+	case "webuser", "user": // user: the old name, still accepted
+		return userCommand(args[0], args[1:], stdin, stdout, stderr)
+	case "apiuser", "subject": // subject: Nightscout's word
+		return subjectCommand(args[0], args[1:], stdout, stderr)
 	case "backup":
 		return backupCommand(args[1:], stdout, stderr)
 	case "prune":
@@ -251,13 +251,14 @@ func openExisting(path string) (*store.Store, error) {
 	return store.Open(path)
 }
 
-// userCommand handles "sucrose user add|delete -db FILE NAME".
-func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
+// userCommand handles "sucrose webuser add|delete -db FILE NAME". word is the
+// command as typed ("webuser" or "user"), for the messages.
+func userCommand(word string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "add" && args[0] != "delete") {
-		return showGroup("user", args, stderr)
+		return showGroup(word, args, stderr)
 	}
 	action := args[0]
-	fs := newFlags("user "+action, stderr)
+	fs := newFlags(word+" "+action, stderr)
 	dbPath := fs.String("db", "", dbHelp)
 	if code, done := parseFlags(fs, args[1:]); done {
 		return code
@@ -269,7 +270,7 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	name := fs.Arg(0)
 	// Basic auth sends "name:password", so a colon cannot be part of a name.
 	if strings.ContainsAny(name, ":\r\n") || strings.TrimSpace(name) != name {
-		fmt.Fprintf(stderr, "sucrose: invalid user name %q (no colon, line breaks or surrounding spaces)\n", name)
+		fmt.Fprintf(stderr, "sucrose: invalid web user name %q (no colon, line breaks or surrounding spaces)\n", name)
 		return 1
 	}
 
@@ -283,14 +284,14 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if action == "delete" {
 		err := st.DeleteUser(name, "cli")
 		if errors.Is(err, store.ErrNotFound) {
-			fmt.Fprintf(stderr, "sucrose: user %s not found\n", name)
+			fmt.Fprintf(stderr, "sucrose: web user %s not found\n", name)
 			return 1
 		}
 		if err != nil {
 			fmt.Fprintln(stderr, "sucrose:", err)
 			return 1
 		}
-		fmt.Fprintf(stdout, "user %s deleted\n", name)
+		fmt.Fprintf(stdout, "web user %s deleted\n", name)
 		return 0
 	}
 
@@ -317,9 +318,9 @@ func userCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			"Use small and CAPITAL letters, digits and characters such as !#%%&/.\n", bits, auth.WeakSecretBits)
 	}
 	if created {
-		fmt.Fprintf(stdout, "user %s added\n", name)
+		fmt.Fprintf(stdout, "web user %s added\n", name)
 	} else {
-		fmt.Fprintf(stdout, "user %s: password changed\n", name)
+		fmt.Fprintf(stdout, "web user %s: password changed\n", name)
 	}
 	return 0
 }

@@ -13,7 +13,7 @@ import (
 
 func TestThePageShowsTheUpload(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	phone := addSubject(t, db, "phone", "uploader")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	base := "http://" + s.addr

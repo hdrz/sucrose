@@ -48,14 +48,19 @@ browser ──web login─────────────┘               
 |---|---|
 | `sucrose serve -addr unix:/run/sucrose/sucrose.sock -db FILE` | run the server (production) |
 | `sucrose serve -addr 127.0.0.1:8080 -db FILE` | run the dev server (TCP, loopback) |
-| `sucrose user add -db FILE NAME` | add a web-page user or change its password; password from stdin |
-| `sucrose user delete -db FILE NAME` | remove a web-page user |
-| `sucrose subject add -db FILE NAME ROLE` | add an API subject (`uploader` or `follower`); prints its access token once |
-| `sucrose subject list -db FILE` | names and roles (never tokens) |
-| `sucrose subject token -db FILE NAME` | new access token for a subject; the old one stops working |
-| `sucrose subject delete -db FILE NAME` | remove a subject; its JWTs stop working at once |
+| `sucrose webuser add -db FILE NAME` | add a web-page user or change its password; password from stdin |
+| `sucrose webuser delete -db FILE NAME` | remove a web-page user |
+| `sucrose apiuser add -db FILE NAME ROLE` | add an API user (`uploader` or `follower`); prints its access token once |
+| `sucrose apiuser list -db FILE` | names and roles (never tokens) |
+| `sucrose apiuser token -db FILE NAME` | new access token for an API user; the old one stops working |
+| `sucrose apiuser delete -db FILE NAME` | remove an API user; its JWTs stop working at once |
 | `sucrose set-secret -db FILE` | set the v1 API secret (for xDrip+); read from stdin |
 | `sucrose backup -db FILE [-keep N] DIR` | `VACUUM INTO` a dated copy |
+
+`webuser` and `apiuser` are the names the help shows (maintainer, 2026-12-29); `user` and
+`subject` (Nightscout's word for an API user) still work as aliases, and messages use the
+word that was typed. Inside sucrose (table, audit actions, the documents' `subject` field)
+the old names stay.
 
 ## Push (Socket.IO, maintainer 2026-12-28)
 
@@ -83,7 +88,7 @@ browser ──web login─────────────┘               
   transaction would close that gap); AAPS catches up through HISTORY after any
   reconnect. Noted, not fixed (review, 2026-12-28).
 - `/alarm` (server-side alarms) later; until then a namespace error.
-- Client control: PIN pairing (the follower's token from `sucrose subject add …
+- Client control: PIN pairing (the follower's token from `sucrose apiuser add …
   follower`). AAPS's QR set-up (needs `/api/v2/authorization/roles|subjects`) later;
   those calls answer `404`.
 - While the socket is up, AAPS stops polling and gets changes at once; client control
@@ -104,9 +109,9 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
     everything below it (`*` covers all).
   - Access token `<prefix>-<16 hex>` as in Nightscout (prefix = the name in lower case,
     at most 10 characters; the hex part is random). Only its SHA-256 is stored; the
-    token is printed once by `subject add` / `subject token`. A stolen DB copy holds no
+    token is printed once by `apiuser add` / `apiuser token`. A stolen DB copy holds no
     working token.
-  - `subject add`, `token` and `delete` write audit rows (name and role, never the token
+  - `apiuser add`, `token` and `delete` write audit rows (name and role, never the token
     or its hash).
 - **JWT**: `GET /api/v2/authorization/request/<accessToken>` returns
   `{token, sub, permissionGroups, iat, exp}`; the HS256 JWT carries `accessToken`, `iat`,
@@ -126,8 +131,8 @@ Plain explanation of tokens, JWTs and secrets: `docs/tokens-and-secrets.md`.
   as Nightscout does for `API_SECRET` (maintainer, 2026-12-27).
 - **Web pages**: sucrose's own basic auth, `users` table with bcrypt hashes. Read-only
   pages to start with. Decisions (maintainer, 2026-12-24):
-  - `sucrose user add -db FILE NAME` reads the password from stdin; run again for an
-    existing name to change the password. `sucrose user delete -db FILE NAME`.
+  - `sucrose webuser add -db FILE NAME` reads the password from stdin; run again for an
+    existing name to change the password. `sucrose webuser delete -db FILE NAME`.
     Both are audited.
   - Passwords: at least 10 characters, a warning below 60 bits (maintainer,
     2026-12-28, PR 13; 6 while developing before that). Wrong ones delay the address
@@ -274,7 +279,7 @@ failed-login delay sleeps each request and needs `TRUST_PROXY` set by hand).
   (x/crypto v0.62.0 is past every fix, the newest in v0.52.0); Go 1.27.5 is the newest
   patch release.
 - A replaced token used once more counts against that subject only, so a phone set up
-  again right after `subject token` may have to wait a moment.
+  again right after `apiuser token` may have to wait a moment.
 
 ## Data model
 

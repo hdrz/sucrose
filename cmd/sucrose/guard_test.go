@@ -27,8 +27,8 @@ func through(t *testing.T, client *http.Client, path, clientAddr, proto, user, p
 
 func TestBehindCaddy(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
-	runWithInput(t, "secret-bob-2\n", "user", "add", "-db", db, "bob")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
+	runWithInput(t, "secret-bob-2\n", "webuser", "add", "-db", db, "bob")
 	sock := filepath.Join(t.TempDir(), "s.sock")
 	startServe(t, "-db", db, "-addr", "unix:"+sock)
 	c := unixClient(sock)
@@ -63,7 +63,7 @@ func TestBehindCaddy(t *testing.T) {
 
 func TestOnTCPTheForwardedHeadersAreNotBelieved(t *testing.T) {
 	db := tempDB(t)
-	runWithInput(t, "secret-one-1\n", "user", "add", "-db", db, "alice")
+	runWithInput(t, "secret-one-1\n", "webuser", "add", "-db", db, "alice")
 	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0")
 	req, _ := http.NewRequest("GET", "http://"+s.addr+"/", nil)
 	req.Header.Set("X-Forwarded-Proto", "https")

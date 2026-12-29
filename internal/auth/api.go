@@ -77,7 +77,7 @@ func CheckSubjectName(name string) error {
 		}
 	}
 	if !ok {
-		return fmt.Errorf("invalid subject name %q: use 1-30 letters, digits or _", name)
+		return fmt.Errorf("invalid API user name %q: use 1-30 letters, digits or _", name)
 	}
 	return nil
 }

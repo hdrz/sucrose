@@ -117,7 +117,7 @@ Front-end code is plain HTML and CSS plus a small amount of plain JavaScript.
 ## Code layout (target)
 
 ```
-cmd/sucrose/         main: serve, user, subject, set-secret, backup, prune; help texts in help.go
+cmd/sucrose/         main: serve, webuser, apiuser, set-secret, backup, prune; help texts in help.go
 internal/app/        web pages, templates (embedded)
 internal/nsapi/      /api/v3, /api/v2/authorization/request, /api/v1 subset
 internal/nsdoc/      Nightscout document rules: identifier, dates, validation (no HTTP, no SQL)

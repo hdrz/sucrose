@@ -12,7 +12,7 @@
 #   SEC_FOL  api-secret header for API v1 (SHA-1 of TOK_FOL), as xDrip+ sends it
 #
 # Access tokens are shown only once, so each run asks for new ones
-# ("subject token"); the old tokens and their JWTs stop working.
+# ("apiuser token"); the old tokens and their JWTs stop working.
 # Stop the server with:  kill $SUCROSE_PID
 
 SUCROSE_DB=${SUCROSE_DB:-demo.db}
@@ -32,8 +32,8 @@ else
     echo "sucrose started (pid $SUCROSE_PID, log in sucrose.log)"
 fi
 
-TOK_UP=$(./sucrose subject token -db "$SUCROSE_DB" phone | tail -1)
-TOK_FOL=$(./sucrose subject token -db "$SUCROSE_DB" parent | tail -1)
+TOK_UP=$(./sucrose apiuser token -db "$SUCROSE_DB" phone | tail -1)
+TOK_FOL=$(./sucrose apiuser token -db "$SUCROSE_DB" parent | tail -1)
 JWT_UP=$(curl -s "http://$SUCROSE_ADDR/api/v2/authorization/request/$TOK_UP" | jq -r .token)
 JWT_FOL=$(curl -s "http://$SUCROSE_ADDR/api/v2/authorization/request/$TOK_FOL" | jq -r .token)
 SEC_FOL=$(printf '%s' "$TOK_FOL" | sha1sum | cut -d' ' -f1)

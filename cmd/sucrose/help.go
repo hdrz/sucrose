@@ -14,7 +14,7 @@ import (
 // command is one command as the help shows it.
 type command struct {
 	group string // heading in the list ("" for none)
-	name  string // "user add"
+	name  string // "webuser add"
 	args  string // what follows the name
 	short string // one line for the list
 	long  string // what -h explains
@@ -28,17 +28,17 @@ database FILE when it does not exist yet. In production it listens on a Unix
 socket behind Caddy (-addr unix:/run/sucrose/sucrose.sock); in development on
 a loopback address such as 127.0.0.1:8080. Other addresses are refused.`},
 
-	{"Web logins", "user add", "-db FILE NAME",
+	{"Web users — also: user", "webuser add", "-db FILE NAME",
 		"add a web login, or change its password",
 		`Adds NAME as a login for the web page, or gives NAME a new password if it
 exists. Type the password, then Enter: it is read from standard input, never
 from the command line (where ps and the shell history would show it). It must
 be at least 10 characters; a weak one gets a warning.`},
-	{"", "user delete", "-db FILE NAME",
+	{"", "webuser delete", "-db FILE NAME",
 		"remove a web login",
 		`Removes the web login NAME. A running server refuses it at once.`},
 
-	{"Phones and followers (access tokens)", "subject add", "-db FILE NAME ROLE",
+	{"API users: phones and followers — also: subject (for Nightscout compatibility)", "apiuser add", "-db FILE NAME ROLE",
 		"add a phone or follower and print its access token",
 		`Adds an API client called NAME (1-30 letters, digits or _, for example phone
 or parent_xdrip) with ROLE:
@@ -46,15 +46,15 @@ or parent_xdrip) with ROLE:
   follower   AAPS or xDrip+ following: reads everything, uses client control
 Its access token (NAME-0123456789abcdef) is printed once; only a hash of it is
 kept. Enter it in AAPS (NSClient v3), or in xDrip+'s URL: https://TOKEN@host/`},
-	{"", "subject list", "-db FILE",
+	{"", "apiuser list", "-db FILE",
 		"list the phones and followers",
 		`Lists every API client with its role. Tokens cannot be shown, as they are
-not kept; "subject token" makes a new one.`},
-	{"", "subject token", "-db FILE NAME",
+not kept; "apiuser token" makes a new one.`},
+	{"", "apiuser token", "-db FILE NAME",
 		"give a phone a new access token; the old one stops working",
 		`Makes a new access token for NAME, for a lost or leaked one, and prints it
 once. The old token stops working at once.`},
-	{"", "subject delete", "-db FILE NAME",
+	{"", "apiuser delete", "-db FILE NAME",
 		"remove a phone or follower",
 		`Removes the API client NAME. It is locked out at once.`},
 
@@ -82,6 +82,25 @@ than N days (by default they are kept). Profiles, food and settings are never
 removed. 0 keeps that kind. Each run writes one line to the Admin page's log.`},
 }
 
+// aliases are the other names of the command groups, kept so the words of
+// Nightscout ("subject") and of earlier sucrose versions still work. The help
+// shows the main names; error messages and -h use the word that was typed.
+var aliases = map[string]string{"user": "webuser", "subject": "apiuser"}
+
+// mainName turns a typed command name ("subject add") into the one in the
+// commands table ("apiuser add"). Other names come back unchanged.
+func mainName(name string) string {
+	// strings.Cut splits at the first space: "subject add" → "subject", "add".
+	first, rest, hasRest := strings.Cut(name, " ")
+	if main, ok := aliases[first]; ok {
+		first = main
+	}
+	if !hasRest {
+		return first
+	}
+	return first + " " + rest
+}
+
 // usageText is the list of all commands.
 func usageText() string {
 	var b strings.Builder
@@ -98,18 +117,19 @@ Every command needs -db FILE; only serve creates the database.`)
 	return b.String()
 }
 
-// groupText lists the sub-commands of "user" or "subject".
+// groupText lists the sub-commands of a group ("webuser", "apiuser" or an
+// alias), named as typed.
 func groupText(group string) string {
 	var b strings.Builder
 	for _, c := range commands {
-		if strings.HasPrefix(c.name, group+" ") {
-			fmt.Fprintf(&b, "  sucrose %s %s\n      %s\n", c.name, c.args, c.short)
+		if action, ok := strings.CutPrefix(c.name, mainName(group)+" "); ok {
+			fmt.Fprintf(&b, "  sucrose %s %s %s\n      %s\n", group, action, c.args, c.short)
 		}
 	}
 	return "usage:\n" + b.String() + `Run "sucrose ` + group + ` ACTION -h" for details.`
 }
 
-// showGroup answers "sucrose user" or "sucrose subject" without a known
+// showGroup answers "sucrose webuser" or "sucrose apiuser" (or an alias) without a known
 // action: the list of its actions; exit 0 when help was asked for, else 2.
 func showGroup(group string, args []string, stderr io.Writer) int {
 	fmt.Fprintln(stderr, groupText(group))
@@ -119,7 +139,8 @@ func showGroup(group string, args []string, stderr io.Writer) int {
 	return 2
 }
 
-// newFlags makes the option set of command name, with a -h that explains it.
+// newFlags makes the option set of command name (as typed, perhaps an alias),
+// with a -h that explains it.
 // (A FlagSet is Go's parser for "-name value" options; Usage is the function
 // it calls for -h and after a mistake.)
 func newFlags(name string, stderr io.Writer) *flag.FlagSet {
@@ -127,8 +148,8 @@ func newFlags(name string, stderr io.Writer) *flag.FlagSet {
 	fs.SetOutput(stderr)
 	fs.Usage = func() {
 		for _, c := range commands {
-			if c.name == name {
-				fmt.Fprintf(stderr, "usage: sucrose %s %s\n\n%s\n\noptions:\n", c.name, c.args, c.long)
+			if c.name == mainName(name) {
+				fmt.Fprintf(stderr, "usage: sucrose %s %s\n\n%s\n\noptions:\n", name, c.args, c.long)
 			}
 		}
 		fs.PrintDefaults()

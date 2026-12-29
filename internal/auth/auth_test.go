@@ -78,7 +78,7 @@ func TestLoginsSeePasswordChangeAndDeletionAtOnce(t *testing.T) {
 		t.Fatalf("first login = %q, want alice", got)
 	}
 
-	u["alice"] = mustHash(t, "new-password") // as "sucrose user add" would, from another process
+	u["alice"] = mustHash(t, "new-password") // as "sucrose webuser add" would, from another process
 	if got := login(l, "alice", "old-password"); got != "" {
 		t.Errorf("old password after change = %q, want rejected", got)
 	}
