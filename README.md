@@ -8,7 +8,8 @@ Status: early development.
 
 ## Screenshots
 
-Made-up demo data.
+Made-up demo data. Top images simulating a phone screen, bottom image a desktop
+browser. Only one dark image is shown, but a dark theme applies to all pages.
 
 <p>
   <img src="docs/screenshots/timeline-phone.png" width="200" alt="Timeline on a phone: current glucose, loop status, the last 8 hours and the forecast curves">
