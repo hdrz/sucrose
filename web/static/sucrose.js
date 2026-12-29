@@ -88,9 +88,31 @@ function stats(g) {
 }
 const quantile = (a, q) => { const i = (a.length - 1) * q, f = Math.floor(i); return a[f] + ((a[f + 1] ?? a[f]) - a[f]) * (i - f) };
 
+/* ---------- forecast (the latest loop run's curves, sent with /status) ----------
+   status.forecast: { at: unix s, iob: [mg/dL every 5 min from at], cob, uam, zt }, only the curves AAPS sent.
+   status.curves: { iob: { on, color }, ... } from the Admin page. */
+const CURVES = { // AAPS's colors, light and dark
+  iob: { name: "IOB", light: "#1e88e5", dark: "#64b5f6" }, cob: { name: "COB", light: "#fb8c00", dark: "#ffb74d" },
+  uam: { name: "UAM", light: "#c9bd60", dark: "#e6d39a" }, zt: { name: "ZT", light: "#00d2d2", dark: "#4dd4d4" },
+};
+const FORECAST_AGE = 15 * 60; // seconds: an older forecast is not drawn (the server leaves it out too)
+const aheadOf = w => Math.min(w / 3, 4 * 3600); // room after now: a third of the view, at most 4 hours
+// curvesOf: the curves to draw, [{ key, name, color, at, values }]. A color left at
+// AAPS's default takes AAPS's lighter one in dark mode; a chosen color stays.
+const curvesOf = (status, dark, now) => {
+  const f = status && status.forecast, set = status && status.curves;
+  if (!f || !set || !(now - f.at <= FORECAST_AGE)) return [];
+  return Object.keys(CURVES).filter(k => set[k] && set[k].on && Array.isArray(f[k]) && f[k].length).map(k => {
+    const d = CURVES[k], color = !set[k].color || set[k].color === d.light ? (dark ? d.dark : d.light) : set[k].color;
+    return { key: k, name: d.name, color, at: f.at, values: f[k] };
+  });
+};
+// forecastAt: a curve's value at t (unix s), from the nearest 5-minute step; null outside it.
+const forecastAt = (c, t) => { const i = Math.round((t - c.at) / 300); return i >= 0 && i < c.values.length ? c.values[i] : null };
+
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -176,7 +198,9 @@ const axes = (top, dates) => {
     { ...base, scale: "y", size: 38, gap: 6, splits: yTicks(top), values: (u, v) => v.map(gl), grid: { ...base.grid, filter: (u, v) => v.map(x => x === LIM.target ? null : x) } }]; // the target has its own dashed line
 };
 const quiet = { stroke: "transparent", width: 0, points: { show: false } };
-const cursorDot = { size: 11, width: 2, stroke: () => C.bg, fill: u => { const v = u.data[1][u.cursor.idx]; return v == null ? "transparent" : C[level(v)] } };
+// The dot on the reading under the cursor; none when the cursor is after now (over the forecast).
+const inFuture = u => u.cursor.left >= 0 && u.posToVal(u.cursor.left, "x") > nowSec();
+const cursorDot = { size: 11, width: 2, stroke: u => inFuture(u) ? "transparent" : C.bg, fill: u => { const v = u.data[1][u.cursor.idx]; return v == null || inFuture(u) ? "transparent" : C[level(v)] } };
 const setX = (u, px) => u.setCursor({ left: Math.min(u.over.clientWidth - 1, Math.max(0, px)), top: 10 });
 const hideX = u => u.setCursor({ left: -10, top: -10 });
 function arrowKeys(box, u) {
@@ -235,6 +259,28 @@ function drawNow() {
 
 /* ---------- now: chart ---------- */
 let hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12), live = true, win = { from: 0, to: 0 }, data = NONE, shown = NONE, chart, panning = false, ticket = 0, failed = "";
+const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
+const curves = () => curvesOf(status, isDark(), nowSec());
+// edgeFor: the furthest right a view of w seconds can go: now, or the end of the
+// room for the forecast when there is one to draw.
+const edgeFor = w => nowSec() + (curves().length ? aheadOf(w) : 0);
+// The area after now, faintly shaded, and the forecast curves as dashed lines.
+function paintFuture(u) {
+  const { ctx, bbox: b } = u, x = u.valToPos(nowSec(), "x", true);
+  if (x >= b.left + b.width) return;
+  ctx.save(); ctx.fillStyle = C.field; ctx.globalAlpha = .7; ctx.fillRect(Math.max(b.left, x), b.top, b.left + b.width - Math.max(b.left, x), b.height); ctx.restore();
+}
+function paintForecast(u) {
+  const { ctx, bbox: b } = u, r = dpr();
+  ctx.save(); ctx.beginPath(); ctx.rect(b.left, b.top, b.width, b.height); ctx.clip();
+  ctx.lineWidth = 2 * r; ctx.setLineDash([7 * r, 5 * r]); ctx.lineJoin = "round";
+  for (const c of curves()) {
+    ctx.strokeStyle = c.color; ctx.beginPath();
+    c.values.forEach((v, i) => { const x = u.valToPos(c.at + i * 300, "x", true), y = u.valToPos(v, "y", true); i ? ctx.lineTo(x, y) : ctx.moveTo(x, y) });
+    ctx.stroke();
+  }
+  ctx.restore();
+}
 const LANES = [
   { key: "carbs", name: "Carbs", unit: "g", fmt: r0 },
   { key: "bolus", name: "Bolus", unit: "U", fmt: u2 },
@@ -323,7 +369,10 @@ function paintExtremes(u) { // number on the highest and lowest reading in view
   ctx.restore();
 }
 function winLabel() {
-  if (live) return `Last ${hours === 168 ? "7 days" : hours + " hours"}`;
+  if (live) {
+    const ahead = curves().length ? aheadOf(hours * 3600) / 3600 : 0, past = hours - ahead;
+    return `Last ${past % 24 && past > 48 ? `${Math.floor(past / 24)} days ${past % 24} hours` : past > 48 ? past / 24 + " days" : past + " hours"}` + (ahead ? ", and the forecast" : "");
+  }
   const a = new Date(win.from * 1000), b = new Date(win.to * 1000), o = { weekday: "short", month: "short", day: "numeric" };
   if (+a === +midnight(a) && +b === +midnight(a, 1)) return dateText(a, { weekday: "long", month: "long", day: "numeric" });
   return `${dateText(a, o)}, ${clock(win.from)} to ${iso(a) === iso(b) ? "" : dateText(b, o) + ", "}${clock(win.to)}`;
@@ -332,7 +381,12 @@ function drawReadout(u) {
   const out = $("readout");
   if (failed) return out.replaceChildren(failed);
   if (!u || panning || !(u.cursor.left >= 0)) return out.replaceChildren(winLabel(), !shown.glucose.length ? el("span", {}, "No glucose readings") : "");
-  const t = u.posToVal(u.cursor.left, "x"), g = nearest(data.glucose, t, 480), reach = Math.max(300, (win.to - win.from) / u.over.clientWidth * 7);
+  const t = u.posToVal(u.cursor.left, "x");
+  if (t > nowSec()) { // over the forecast
+    const vals = curves().map(c => [c, forecastAt(c, t)]).filter(p => p[1] != null);
+    return out.replaceChildren(vals.length ? `Forecast ${clock(t)}` : "No forecast this far", ...vals.map(([c, v]) => el("span", {}, `${c.name} ${gl(v)} ${unitName()}`)));
+  }
+  const g = nearest(data.glucose, t, 480), reach = Math.max(300, (win.to - win.from) / u.over.clientWidth * 7);
   const parts = LANES.map(L => { const near = data[L.key].filter(p => Math.abs(p[0] - t) <= reach); return near.length ? `${L.name} ${L.fmt(sum(near))} ${L.unit}` + (near.length > 1 ? ` (${near.length})` : "") : null }).filter(Boolean);
   const when = g ? g[0] : t;
   out.replaceChildren(g ? `${gl(g[1])} ${unitName()}` : "No reading", el("span", {}, (hours > 24 ? dateText(new Date(when * 1000), { weekday: "short" }) + " " : "") + clock(when)), ...parts.map(p => el("span", {}, p)), switchAt(t) ? el("span", {}, switchName(switchAt(t))) : "");
@@ -340,7 +394,7 @@ function drawReadout(u) {
 function drawChart() {
   const box = $("chart"), width = box.clientWidth; if (!width) return;
   const small = width < 640, glH = small ? 235 : Math.min(400, Math.max(270, innerHeight * .4));
-  const at = chart && chart.cursor.left >= 0 ? chart.cursor.left : null, top = Math.max(260, ...shown.glucose.map(p => p[1] + 25)), bottom = 40;
+  const at = chart && chart.cursor.left >= 0 ? chart.cursor.left : null, top = Math.max(260, ...shown.glucose.map(p => p[1] + 25), ...curves().flatMap(c => c.values.map(v => v + 25))), bottom = 40;
   chart?.destroy(); box.replaceChildren();
   const series = toSeries(data.glucose); if (!series[0].length) { series[0].push(win.from); series[1].push(null) }
   const u = chart = new uPlot({
@@ -348,7 +402,7 @@ function drawChart() {
     cursor: { y: false, points: cursorDot, drag: { x: false, y: false, setScale: false } },
     scales: { x: { time: false, range: () => [win.from, win.to] }, y: { range: () => [bottom - (top - bottom) * STRIP / glH, top] } },
     axes: axes(top, true), series: [{}, { stroke: rangeStroke, width: 2.5, points: { show: false } }],
-    hooks: { drawClear: [paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintProfile, paintExtremes], setCursor: [drawReadout] },
+    hooks: { drawClear: [paintFuture, paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintForecast, paintProfile, paintExtremes], setCursor: [drawReadout] },
   }, series, box);
   arrowKeys(box, u); dragToPan(box, u);
   if (at != null) setX(u, at); else drawReadout(u);
@@ -361,8 +415,8 @@ function dragToPan(box, u) {
     const dx = e.clientX - down.x, w = win.to - win.from;
     if (!panning && Math.abs(dx) < 8) return;
     if (!panning) { panning = true; box.classList.add("panning"); try { u.over.setPointerCapture(e.pointerId) } catch {} hideX(u) }
-    const from = Math.min(nowSec() - w, down.from - dx / u.over.clientWidth * w);
-    win = { from, to: from + w }; live = win.to > nowSec() - 60;
+    const from = Math.min(edgeFor(w) - w, down.from - dx / u.over.clientWidth * w);
+    win = { from, to: from + w }; live = win.to > edgeFor(w) - 60;
     u.setScale("x", { min: win.from, max: win.to }); drawReadout(u);
   });
   const end = e => {
@@ -374,7 +428,7 @@ function dragToPan(box, u) {
 }
 async function loadChart() {
   const mine = ++ticket, w = live ? hours * 3600 : win.to - win.from;
-  if (live) { const t = nowSec(); win = { from: t - w, to: t } }
+  if (live) { const e = edgeFor(w); win = { from: e - w, to: e } }
   try { // one window extra on each side, so a drag has something to show
     const d = await loadRange(win.from - w, Math.min(nowSec() + 60, win.to + w));
     if (mine !== ticket || panning) return;
@@ -402,7 +456,7 @@ function drawLog() {
 }
 const showDate = d => { win = { from: sec(d), to: sec(midnight(d, 1)) }; live = false; hours = 24; loadChart() };
 const goNow = () => { live = true; loadChart() };
-const shift = dir => { const w = win.to - win.from, t = nowSec(); let from = win.from + dir * w; if (from + w >= t) return goNow(); win = { from, to: from + w }; live = false; loadChart() };
+const shift = dir => { const w = win.to - win.from; let from = win.from + dir * w; if (from + w >= edgeFor(w)) return goNow(); win = { from, to: from + w }; live = false; loadChart() };
 
 /* ---------- days ---------- */
 let daysShown = 12, daysEnd = null, minis = [], days; // daysEnd: the last day shown; null for today
@@ -640,9 +694,9 @@ function route() {
     daysEnd = last; return showDays();
   }
   if (view === "stats") return showStats();
-  loadNow(); loadProfile();
+  const ready = loadNow(); loadProfile();
   const d = dayOf(m);
-  if (d && d < midnight()) showDate(d); else { hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12); goNow() }
+  if (d && d < midnight()) showDate(d); else { hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12); ready.then(goNow) } // the status first: it holds the forecast
 }
 const redraw = () => { if (view === "now") { drawNow(); drawWindow() } else if (view === "days") drawDays(); else drawStats() };
 const choose = (id, fn) => $(id).addEventListener("click", e => { const v = e.target.dataset.v; if (v) fn(v) });
@@ -667,7 +721,7 @@ matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { re
 let lastW = innerWidth, timer;
 addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
 addEventListener("hashchange", () => { scrollTo(0, 0); loadRanges().then(route) });
-const tick = () => { if (view !== "now" || document.hidden) return; loadNow(); loadProfile(); if (live && !panning) loadChart() };
+const tick = () => { if (view !== "now" || document.hidden) return; loadProfile(); loadNow().then(() => { if (live && !panning) loadChart() }) }; // the status first: it holds the forecast
 setInterval(tick, 30000); document.addEventListener("visibilitychange", tick); // fresh as soon as the phone is unlocked
 
 $("sampleNote").hidden = !window.SAMPLE;

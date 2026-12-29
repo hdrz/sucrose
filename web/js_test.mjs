@@ -78,3 +78,34 @@ test("the date chooser's month: weeks from Sunday, padded; each day has data, is
   // An empty database: nothing can be chosen.
   assert.equal(lib.dayState(new Date(2026, 11, 28), new Set(), null, today), "off");
 });
+
+test("forecast: a third of the view after now, at most 4 hours", () => {
+  const h = 3600;
+  for (const [view, ahead] of [[3, 1], [6, 2], [12, 4], [24, 4], [48, 4], [168, 4]]) assert.equal(lib.aheadOf(view * h), ahead * h, `${view} h`);
+});
+
+// plain: a copy made in this realm (arrays made inside the script's sandbox have another Array).
+const plain = v => JSON.parse(JSON.stringify(v));
+
+test("forecast: the curves that are on and sent, in their colors; dark mode uses AAPS's lighter defaults", () => {
+  const now = 1798459200, status = {
+    forecast: { at: now - 120, iob: [120, 118], cob: [120, 126], zt: [120, 110] },
+    curves: { iob: { on: true, color: "#1e88e5" }, cob: { on: true, color: "#123456" }, uam: { on: true, color: "#c9bd60" }, zt: { on: false, color: "#00d2d2" } },
+  };
+  const light = lib.curvesOf(status, false, now);
+  assert.deepEqual(plain(light.map(c => [c.key, c.color])), [["iob", "#1e88e5"], ["cob", "#123456"]]); // UAM is on but not sent; ZT is off
+  assert.deepEqual(light[0].values, [120, 118]);
+  assert.equal(light[0].at, now - 120);
+  assert.deepEqual(plain(lib.curvesOf(status, true, now).map(c => c.color)), ["#64b5f6", "#123456"]); // a chosen color stays
+  assert.deepEqual(plain(lib.curvesOf(status, false, now - 120 + 15 * 60 + 1)), []); // older than 15 minutes
+  assert.deepEqual(plain(lib.curvesOf({}, false, now)), []);
+});
+
+test("forecast: a curve's value at a moment, from its 5-minute steps", () => {
+  const c = { at: 1000, values: [100, 110, 120] };
+  assert.equal(lib.forecastAt(c, 1000), 100);
+  assert.equal(lib.forecastAt(c, 1000 + 290), 110); // nearest step
+  assert.equal(lib.forecastAt(c, 1000 + 600), 120);
+  assert.equal(lib.forecastAt(c, 1000 + 900), null); // after the end
+  assert.equal(lib.forecastAt(c, 800), null);        // before it starts
+});
