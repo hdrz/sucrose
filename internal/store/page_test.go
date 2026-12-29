@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"strconv"
 	"strings"
 	"testing"
 
@@ -166,5 +167,32 @@ func TestProfileDocuments(t *testing.T) {
 	sw, err := st.ProfileSwitches()
 	if err != nil || len(sw) != 2 || !strings.Contains(string(sw[0]), `"s2"`) {
 		t.Errorf("switches %s %v", sw, err)
+	}
+}
+
+func TestDataQuarters(t *testing.T) {
+	st, _ := openTemp(t)
+	const q = 900_000 // a quarter hour in ms
+	base := int64(1798000000000) / q * q
+	seed(t, st, "entries", `{"identifier":"e1","date":`+strconv.FormatInt(base+60_000, 10)+`,"type":"sgv","sgv":100}`,
+		`{"identifier":"e2","date":`+strconv.FormatInt(base+120_000, 10)+`,"type":"sgv","sgv":101}`) // the same quarter
+	seed(t, st, "treatments", `{"identifier":"t1","date":`+strconv.FormatInt(base+5*q, 10)+`,"eventType":"Note"}`,
+		`{"identifier":"t2","date":`+strconv.FormatInt(base+9*q, 10)+`,"eventType":"Note"}`)
+	seed(t, st, "devicestatus", `{"identifier":"d1","date":`+strconv.FormatInt(base+2*q+1, 10)+`}`)
+	seed(t, st, "profile", `{"identifier":"p1","date":`+strconv.FormatInt(base+20*q, 10)+`}`) // not data of a day
+	st.DeleteDoc("treatments", "t2", "phone", false, allow)                                   // deleted: gone
+
+	got, err := st.DataQuarters()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []int64{base, base + 2*q, base + 5*q}
+	if len(got) != len(want) {
+		t.Fatalf("quarters %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("quarters %v, want %v", got, want)
+		}
 	}
 }

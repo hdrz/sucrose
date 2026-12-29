@@ -224,3 +224,29 @@ func (s *Store) ProfileSwitches() ([][]byte, error) {
 		Sort:    "date", Desc: true, Limit: 1000,
 	})
 }
+
+// quarterMS is a quarter hour in milliseconds. Every time zone's offset from
+// UTC is a whole number of quarter hours, so a quarter never spans two local days.
+const quarterMS = 15 * 60 * 1000
+
+// DataQuarters returns the start (epoch ms) of every quarter hour with a valid
+// reading, treatment or device status, oldest first: what the date chooser
+// needs to know which days have data, without reading every document.
+func (s *Store) DataQuarters() ([]int64, error) {
+	rows, err := s.db.Query(`SELECT DISTINCT date / ? * ? AS q FROM docs
+		WHERE collection IN ('entries', 'treatments', 'devicestatus') AND is_valid = 1 AND date IS NOT NULL
+		ORDER BY q`, quarterMS, quarterMS)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var q int64
+		if err := rows.Scan(&q); err != nil {
+			return nil, err
+		}
+		out = append(out, q)
+	}
+	return out, rows.Err()
+}

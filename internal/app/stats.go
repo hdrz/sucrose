@@ -23,9 +23,8 @@ func (p *pages) statsAnswer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "days must be 7, 14, 30 or 90", http.StatusBadRequest)
 		return
 	}
-	loc, err := time.LoadLocation(q.Get("tz"))
-	if err != nil || q.Get("tz") == "" {
-		http.Error(w, "tz must be a time zone name such as Europe/Berlin", http.StatusBadRequest)
+	loc, ok := zoneOf(w, r)
+	if !ok {
 		return
 	}
 	now := p.Now().In(loc)

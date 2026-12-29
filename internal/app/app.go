@@ -31,6 +31,7 @@ type Data interface {
 	LatestProfile() ([]byte, error)
 	ProfileSwitches() ([][]byte, error)
 	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
+	DataQuarters() ([]int64, error)
 }
 
 // Config is what the web pages need from the outside world.
@@ -84,6 +85,7 @@ func New(cfg Config) http.Handler {
 	mux.HandleFunc("GET /data", p.data)
 	mux.HandleFunc("GET /status", p.statusAnswer)
 	mux.HandleFunc("GET /stats", p.statsAnswer)
+	mux.HandleFunc("GET /days", p.daysAnswer)
 	mux.HandleFunc("GET /admin", p.admin)
 	// CrossOriginProtection refuses a POST that another site's page makes the
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
