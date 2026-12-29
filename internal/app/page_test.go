@@ -438,3 +438,13 @@ func TestDaysWithData(t *testing.T) {
 		}
 	}
 }
+
+func TestTimelineTabOnEveryPage(t *testing.T) {
+	h, _ := newPage(t)
+	for _, path := range []string{"/", "/admin"} {
+		body := get(h, path).Body.String()
+		if !strings.Contains(body, "#timeline\"") || !strings.Contains(body, "</svg>Timeline</a>") || strings.Contains(body, "</svg>Now</a>") {
+			t.Errorf("%s: the first tab must be Timeline (#timeline), not Now", path)
+		}
+	}
+}
