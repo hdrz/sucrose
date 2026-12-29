@@ -77,6 +77,6 @@
 </main>
 
 <footer class="wrap"><span id="sampleNote" hidden>You are looking at simulated sample data. </span>Profiles are read only here. Change them in AAPS.
-<p class="foot"><span class="sub">logged in as {{.User}}</span></p></footer>
+<p class="foot"><span class="sub">logged in as {{.User}}</span>{{if .Size}} <span class="sub">· Database size {{.Size}}</span>{{end}}</p></footer>
 </body>
 </html>

@@ -113,3 +113,18 @@ func TestPrune(t *testing.T) {
 }
 
 func itoaMs(n int64) string { return strconv.FormatInt(n, 10) }
+
+func TestDatabaseSize(t *testing.T) {
+	st, _ := openTemp(t)
+	empty, err := st.DatabaseSize()
+	if err != nil || empty <= 0 {
+		t.Fatalf("empty database: %d %v", empty, err)
+	}
+	for i := 0; i < 500; i++ {
+		seed(t, st, "devicestatus", `{"identifier":"ds-`+strconv.Itoa(i)+`","date":`+itoaMs(int64(1798000000000+i))+`,"pad":"`+strings.Repeat("x", 1000)+`"}`)
+	}
+	full, _ := st.DatabaseSize()
+	if full < empty+500*1000 {
+		t.Errorf("after 500 KB of documents: %d bytes, was %d", full, empty)
+	}
+}

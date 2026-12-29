@@ -31,6 +31,7 @@ type Data interface {
 	LatestProfile() ([]byte, error)
 	ProfileSwitches() ([][]byte, error)
 	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
+	DatabaseSize() (int64, error)
 }
 
 // Config is what the web pages need from the outside world.

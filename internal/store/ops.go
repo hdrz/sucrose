@@ -108,3 +108,11 @@ func (s *Store) Prune(r PruneRules, now time.Time, who string) (PruneCounts, err
 	_, err = s.db.Exec("PRAGMA optimize")
 	return c, err
 }
+
+// DatabaseSize is the size of the database in bytes: its pages times the page
+// size, including changes still in the write-ahead log (WAL) file.
+func (s *Store) DatabaseSize() (int64, error) {
+	var size int64
+	err := s.db.QueryRow("SELECT page_count * page_size FROM pragma_page_count(), pragma_page_size()").Scan(&size)
+	return size, err
+}

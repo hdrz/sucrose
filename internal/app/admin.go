@@ -28,10 +28,21 @@ type adminView struct {
 	User    string
 	Message string
 	Values  map[string]string // form field → text; nil to let the script load /ranges
+	Size    string            // the database size, "12.3 MB"; "" when unknown
+}
+
+// view is the page's view for a request: the user and the database size. The
+// size is only shown, so an error leaves it out instead of failing the page.
+func (p *pages) view(r *http.Request) adminView {
+	v := adminView{User: p.User(r)}
+	if n, err := p.Data.DatabaseSize(); err == nil {
+		v.Size = fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	}
+	return v
 }
 
 func (p *pages) admin(w http.ResponseWriter, r *http.Request) {
-	v := adminView{User: p.User(r)}
+	v := p.view(r)
 	if r.URL.Query().Get("saved") == "1" {
 		v.Message = "Saved."
 	}
@@ -48,7 +59,9 @@ func (p *pages) saveAdmin(w http.ResponseWriter, r *http.Request) {
 		for _, k := range []string{"veryLow", "low", "target", "high", "veryHigh"} {
 			values[k] = r.PostForm.Get(k)
 		}
-		render(w, http.StatusBadRequest, "admin.html", adminView{User: p.User(r), Message: err.Error(), Values: values})
+		v := p.view(r)
+		v.Message, v.Values = err.Error(), values
+		render(w, http.StatusBadRequest, "admin.html", v)
 		return
 	}
 	if err := p.Data.SetRanges(ranges, p.User(r)); err != nil {
