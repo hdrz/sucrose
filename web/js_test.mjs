@@ -53,3 +53,28 @@ test("trend from the last 15 minutes: 1, 2, 3 mg/dL per minute are the steps", (
   assert.equal(lib.trendOf(two(3.5)), "DoubleUp");
   assert.equal(lib.trendOf([[0, 100], [300, 105]]), null); // no reading 15 minutes back
 });
+
+test("the date chooser's month: weeks from Sunday, padded; each day has data, is empty, or is off", () => {
+  const has = new Set(["2026-12-03", "2026-12-29"]), first = new Date(2026, 11, 3), today = new Date(2026, 11, 29);
+  const weeks = lib.monthGrid(2026, 11, d => lib.dayState(d, has, first, today));
+  assert.equal(weeks.length, 5); // 1 December 2026 is a Tuesday: 2 + 31 days fill five weeks
+  assert.ok(weeks.every(w => w.length === 7));
+  assert.equal(weeks[0][0], null); // Sunday 29 and Monday 30 November are not shown
+  assert.equal(weeks[0][1], null);
+  const state = day => weeks.flat().find(c => c && c.date.getDate() === day).state;
+  assert.equal(state(1), "off");   // before the first stored day: can't be chosen
+  assert.equal(state(2), "off");
+  assert.equal(state(3), "data");  // the first stored day
+  assert.equal(state(4), "empty"); // nothing stored, but inside the stored span: gray, can be chosen
+  assert.equal(state(28), "empty");
+  assert.equal(state(29), "data"); // today
+  assert.equal(state(30), "off");  // to come
+  assert.equal(weeks[4][4].date.getDate(), 31);
+  assert.equal(weeks[4][5], null);
+  assert.equal(lib.monthGrid(2026, 1, () => "data").length, 4); // February 2026 starts on a Sunday: exactly four weeks
+  // Unknown (GET /days failed): every past day can be chosen, none is marked empty.
+  assert.equal(lib.dayState(new Date(2020, 0, 1), null, null, today), "data");
+  assert.equal(lib.dayState(new Date(2026, 11, 30), null, null, today), "off");
+  // An empty database: nothing can be chosen.
+  assert.equal(lib.dayState(new Date(2026, 11, 28), new Set(), null, today), "off");
+});

@@ -27,6 +27,7 @@ type fakeData struct {
 	profile    []byte
 	switches   [][]byte
 	logAsked   string
+	quarters   []int64
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -57,6 +58,7 @@ func (f *fakeData) SetRanges(r store.Ranges, who string) error {
 }
 func (f *fakeData) LatestProfile() ([]byte, error)     { return f.profile, nil }
 func (f *fakeData) ProfileSwitches() ([][]byte, error) { return f.switches, nil }
+func (f *fakeData) DataQuarters() ([]int64, error)     { return f.quarters, nil }
 func (f *fakeData) AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error) {
 	f.logAsked = fmt.Sprint(before, " ", limit, " ", kind)
 	return []store.AuditEntry{{ID: 7, At: 1798463847337, Who: "cli", Action: "subject.token", Collection: "subjects",
@@ -402,5 +404,76 @@ func TestStats(t *testing.T) {
 		if w := get(h, "/stats?"+q); w.Code != 400 {
 			t.Errorf("%s: %d", q, w.Code)
 		}
+	}
+}
+
+func TestDaysWithData(t *testing.T) {
+	h, data := newPage(t)
+	at := func(s string) int64 { // a local time in Israel, as epoch ms
+		loc, _ := time.LoadLocation("Asia/Jerusalem")
+		d, _ := time.ParseInLocation("2006-01-02 15:04", s, loc)
+		return d.UnixMilli()
+	}
+	data.quarters = []int64{
+		at("2026-03-01 00:00"), at("2026-03-01 23:45"), // one day, its first and last quarter
+		at("2026-03-03 01:30"),                         // 2 March has nothing
+		at("2026-03-27 23:45"), at("2026-03-28 00:15"), // around the night of the change to summer time
+	}
+	w := get(h, "/days?tz=Asia/Jerusalem")
+	want := `{"days":["2026-03-01","2026-03-03","2026-03-27","2026-03-28"]}`
+	if w.Code != 200 || strings.TrimSpace(w.Body.String()) != want {
+		t.Errorf("days: %d %s, want %s", w.Code, w.Body, want)
+	}
+	// The same moments seen from UTC: 1 March 00:00 in Israel is still 28 February there.
+	if body := get(h, "/days?tz=UTC").Body.String(); !strings.HasPrefix(body, `{"days":["2026-02-28",`) {
+		t.Errorf("in UTC: %s", body)
+	}
+	data.quarters = nil
+	if body := strings.TrimSpace(get(h, "/days?tz=UTC").Body.String()); body != `{"days":[]}` {
+		t.Errorf("an empty database: %s", body)
+	}
+	for _, q := range []string{"", "tz=", "tz=Mars/Olympus"} {
+		if w := get(h, "/days?"+q); w.Code != 400 {
+			t.Errorf("/days?%s: %d, want 400", q, w.Code)
+		}
+	}
+}
+
+func TestTimelineTabOnEveryPage(t *testing.T) {
+	h, _ := newPage(t)
+	for _, path := range []string{"/", "/admin"} {
+		body := get(h, path).Body.String()
+		if !strings.Contains(body, "#timeline\"") || !strings.Contains(body, "</svg>Timeline</a>") || strings.Contains(body, "</svg>Now</a>") {
+			t.Errorf("%s: the first tab must be Timeline (#timeline), not Now", path)
+		}
+	}
+}
+
+func TestOneMenuOnEveryPage(t *testing.T) {
+	h, _ := newPage(t)
+	menu := func(path string) string {
+		body := get(h, path).Body.String()
+		start, end := strings.Index(body, "<nav"), strings.Index(body, "</nav>")
+		if start < 0 || end < start {
+			t.Fatalf("%s has no menu", path)
+		}
+		return strings.ReplaceAll(body[start:end], ` aria-current="page"`, "") // the only allowed difference
+	}
+	if home, admin := menu("/"), menu("/admin"); home != admin {
+		t.Errorf("the menus differ:\n/      %s\n/admin %s", home, admin)
+	}
+	if !strings.Contains(get(h, "/admin").Body.String(), `href="/admin" data-nav="admin" aria-current="page"`) {
+		t.Error("on the admin page, Admin is not marked as the current tab")
+	}
+}
+
+func TestUnitSwitchIsOnTheAdminPage(t *testing.T) {
+	h, _ := newPage(t)
+	if strings.Contains(get(h, "/").Body.String(), `id="units"`) {
+		t.Error("the main page still has the unit switch")
+	}
+	admin := get(h, "/admin").Body.String()
+	if !strings.Contains(admin, `id="units"`) || !strings.Contains(admin, `data-v="mmol"`) {
+		t.Error("the admin page has no unit switch")
 	}
 }
