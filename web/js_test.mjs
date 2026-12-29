@@ -114,3 +114,15 @@ test("forecast: its end is the last step of the longest curve", () => {
   assert.equal(lib.forecastEnd([{ at: 1000, values: [1, 2, 3] }, { at: 1000, values: Array(48).fill(1) }]), 1000 + 47 * 300);
   assert.equal(lib.forecastEnd([]), 0);
 });
+
+test("a range change keeps the picked time at its place, moved left only past the end", () => {
+  const h = 3600, end = 100 * h;
+  // 50 h picked a third of the way across; 3 h → 12 h: still a third across.
+  assert.deepEqual(plain(lib.keepAt(50 * h, 1 / 3, 12 * h, end)), { from: 46 * h, to: 58 * h });
+  // The middle stays the middle.
+  assert.deepEqual(plain(lib.keepAt(50 * h, 0.5, 24 * h, end)), { from: 38 * h, to: 62 * h });
+  // Near the end: the window stops at the end, the time stays inside it.
+  const w = lib.keepAt(99 * h, 0.9, 24 * h, end);
+  assert.deepEqual(plain(w), { from: 76 * h, to: 100 * h });
+  assert.ok(w.from <= 99 * h && 99 * h <= w.to);
+});
