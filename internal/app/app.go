@@ -32,6 +32,8 @@ type Data interface {
 	ProfileSwitches() ([][]byte, error)
 	AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error)
 	DataQuarters() ([]int64, error)
+	ForecastSettings() (store.ForecastSettings, error)
+	SetForecastSettings(f store.ForecastSettings, who string) error
 	DatabaseSize() (int64, error)
 }
 

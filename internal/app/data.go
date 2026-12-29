@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"sucrose/internal/store"
 	"time"
 )
 
@@ -90,6 +91,9 @@ type status struct {
 	PumpBattery  *float64 `json:"pumpBattery,omitempty"`
 	PhoneBattery *float64 `json:"phoneBattery,omitempty"`
 	Trend        string   `json:"trend,omitempty"` // the newest reading's direction, e.g. "Flat"
+
+	Forecast *forecast              `json:"forecast,omitempty"` // the latest loop run's curves, when fresh
+	Curves   store.ForecastSettings `json:"curves"`             // which curves to draw, and their colors (Admin page)
 }
 
 // statusAnswer: GET /status.
@@ -102,6 +106,11 @@ func (p *pages) statusAnswer(w http.ResponseWriter, r *http.Request) {
 	}
 	if doc != nil {
 		s = statusOf(doc)
+		s.Forecast = forecastOf(doc, p.Now())
+	}
+	if s.Curves, err = p.Data.ForecastSettings(); err != nil {
+		internalError(w, err)
+		return
 	}
 	latest, err := p.Data.LatestGlucose(1)
 	if err != nil {
