@@ -6,7 +6,6 @@ package main
 import (
 	"bufio"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"strings"
@@ -16,14 +15,13 @@ import (
 )
 
 func secretCommand(command string, args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet(command, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dbPath := fs.String("db", "", "SQLite database `FILE`")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	fs := newFlags(command, stderr)
+	dbPath := fs.String("db", "", dbHelp)
+	if code, done := parseFlags(fs, args); done {
+		return code
 	}
 	if *dbPath == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, usage)
+		fs.Usage()
 		return 2
 	}
 	fail := func(err error) int {

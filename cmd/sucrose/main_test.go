@@ -404,3 +404,50 @@ func TestServeClosesDatabaseOnSIGTERM(t *testing.T) {
 		t.Errorf("%s-wal still has %d bytes after shutdown", db, info.Size())
 	}
 }
+
+func TestHelp(t *testing.T) {
+	for _, args := range [][]string{{"-h"}, {"help"}} {
+		code, stdout, stderr := runWithInput(t, "", args...)
+		out := stdout + stderr
+		if code != 0 || !strings.Contains(out, "subject add") || !strings.Contains(out, "remove a web login") ||
+			!strings.Contains(out, `"sucrose COMMAND -h"`) {
+			t.Errorf("sucrose %v: exit %d, %q", args, code, out)
+		}
+	}
+	// Each command's -h: exit 0, its own usage line and what it does.
+	for _, c := range []struct{ args, want []string }{
+		{[]string{"serve", "-h"}, []string{"usage: sucrose serve -db FILE", "creates the database", "-addr ADDRESS"}},
+		{[]string{"user", "add", "-h"}, []string{"usage: sucrose user add -db FILE NAME", "Type the password", "at least 10 characters"}},
+		{[]string{"user", "delete", "-h"}, []string{"usage: sucrose user delete -db FILE NAME"}},
+		{[]string{"subject", "add", "-h"}, []string{"usage: sucrose subject add -db FILE NAME ROLE", "uploader", "follower", "printed once"}},
+		{[]string{"subject", "list", "-h"}, []string{"usage: sucrose subject list -db FILE"}},
+		{[]string{"subject", "token", "-h"}, []string{"usage: sucrose subject token -db FILE NAME", "stops working"}},
+		{[]string{"subject", "delete", "-h"}, []string{"usage: sucrose subject delete -db FILE NAME"}},
+		{[]string{"set-secret", "-h"}, []string{"usage: sucrose set-secret -db FILE", "Type it", "at least 12 characters"}},
+		{[]string{"clear-secret", "-h"}, []string{"usage: sucrose clear-secret -db FILE"}},
+		{[]string{"backup", "-h"}, []string{"usage: sucrose backup -db FILE -dir FOLDER [-keep N]", "while the server runs", "-keep N"}},
+		{[]string{"prune", "-h"}, []string{"usage: sucrose prune -db FILE", "never removed", "-days N", "(default 30)"}},
+		// A group shows its sub-commands.
+		{[]string{"user", "-h"}, []string{"sucrose user add", "sucrose user delete"}},
+		{[]string{"subject", "-h"}, []string{"sucrose subject add", "sucrose subject list", "sucrose subject token", "sucrose subject delete"}},
+	} {
+		code, stdout, stderr := runWithInput(t, "", c.args...)
+		out := strings.Join(strings.Fields(stdout+stderr), " ") // line breaks are only layout
+		if code != 0 {
+			t.Errorf("sucrose %v: exit %d, want 0", c.args, code)
+		}
+		for _, w := range c.want {
+			if !strings.Contains(out, w) {
+				t.Errorf("sucrose %v lacks %q:\n%s", c.args, w, out)
+			}
+		}
+	}
+	// A mistake shows that command's usage, not the whole list, with exit 2.
+	code, _, stderr := runWithInput(t, "", "subject", "add", "-db", tempDB(t), "phone")
+	if code != 2 || !strings.Contains(stderr, "usage: sucrose subject add") || strings.Contains(stderr, "prune") {
+		t.Errorf("subject add without ROLE: exit %d, %q", code, stderr)
+	}
+	if code, _, stderr := runWithInput(t, "", "user", "frob"); code != 2 || !strings.Contains(stderr, "sucrose user add") {
+		t.Errorf("user frob: exit %d, %q", code, stderr)
+	}
+}

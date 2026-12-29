@@ -4,7 +4,6 @@ package main
 // (monthly) (docs/design.md, "Operations").
 
 import (
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -17,16 +16,15 @@ import (
 )
 
 func backupCommand(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("backup", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dbPath := fs.String("db", "", "SQLite database `FILE`")
-	dir := fs.String("dir", "", "backup `FOLDER` (created, readable by its owner only)")
-	keep := fs.Int("keep", 14, "how many backups to keep in the folder (the newest)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	fs := newFlags("backup", stderr)
+	dbPath := fs.String("db", "", dbHelp)
+	dir := fs.String("dir", "", "the backup `FOLDER` (created if needed, readable by its owner only)")
+	keep := fs.Int("keep", 14, "keep the newest `N` backups in the folder (at least 1)")
+	if code, done := parseFlags(fs, args); done {
+		return code
 	}
 	if *dbPath == "" || *dir == "" || fs.NArg() != 0 || *keep < 1 {
-		fmt.Fprintln(stderr, usage)
+		fs.Usage()
 		return 2
 	}
 	fail := func(err error) int {
@@ -87,18 +85,17 @@ func backupCommand(args []string, stdout, stderr io.Writer) int {
 }
 
 func pruneCommand(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("prune", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	dbPath := fs.String("db", "", "SQLite database `FILE`")
+	fs := newFlags("prune", stderr)
+	dbPath := fs.String("db", "", dbHelp)
 	var r store.PruneRules
-	fs.IntVar(&r.DeviceStatusDays, "devicestatus-days", 30, "remove device status older than this many `days` (0: keep)")
-	fs.IntVar(&r.DeletedDays, "deleted-days", 90, "remove documents deleted more than this many `days` ago (0: keep)")
-	fs.IntVar(&r.Days, "days", 0, "remove entries, treatments and device status older than this many `days` (0: keep)")
-	if err := fs.Parse(args); err != nil {
-		return 2
+	fs.IntVar(&r.DeviceStatusDays, "devicestatus-days", 30, "remove device status older than `N` days (0: keep it all)")
+	fs.IntVar(&r.DeletedDays, "deleted-days", 90, "remove documents deleted more than `N` days ago (0: keep them)")
+	fs.IntVar(&r.Days, "days", 0, "also remove readings, treatments and device status older than `N` days (0: keep them)")
+	if code, done := parseFlags(fs, args); done {
+		return code
 	}
 	if *dbPath == "" || fs.NArg() != 0 {
-		fmt.Fprintln(stderr, usage)
+		fs.Usage()
 		return 2
 	}
 	if r.DeviceStatusDays < 0 || r.DeletedDays < 0 || r.Days < 0 {
