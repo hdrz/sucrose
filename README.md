@@ -119,10 +119,37 @@ sucrose runs as a systemd service behind Caddy and listens on a Unix socket:
 sucrose serve -db /var/lib/sucrose/sucrose.db -addr unix:/run/sucrose/sucrose.sock
 ```
 
-**[docs/deploy.md](docs/deploy.md)** is the step-by-step guide for a new a cloud provider
-server (sucrose.example.org), with the files in `deploy/`: `Caddyfile`, `sucrose.service`,
+The files in `deploy/` are samples: `Caddyfile`, `sucrose.service`,
 `sucrose-backup.service` / `.timer` (every night at 03:30) and `sucrose-prune.service` /
-`.timer` (the 1st of each month at 03:00).
+`.timer` (the 1st of each month at 03:00). Replace `sucrose.example.org` with your host
+name and `Europe/Berlin` with your time zone. On a Linux server (Debian or Ubuntu):
+
+1. Point your host name's DNS (`A`, and `AAAA` for IPv6) at the server; open only ports
+   22, 80 and 443.
+2. Install Caddy from its own package repository (caddyserver.com/docs/install).
+3. Install sucrose and its units:
+   ```
+   useradd --system --home /var/lib/sucrose --shell /usr/sbin/nologin sucrose
+   install -D -m 755 sucrose-linux-amd64 /opt/sucrose/sucrose
+   cp sucrose.service sucrose-backup.* sucrose-prune.* /etc/systemd/system/
+   systemctl daemon-reload
+   systemctl enable --now sucrose sucrose-backup.timer sucrose-prune.timer
+   ```
+4. Let Caddy reach the socket, and give it the Caddyfile (it gets the HTTPS
+   certificate itself):
+   ```
+   usermod -aG sucrose caddy
+   cp Caddyfile /etc/caddy/Caddyfile
+   systemctl restart caddy     # restart, not reload: the new group needs it
+   ```
+5. Add your web login and the phones, always as the `sucrose` user:
+   ```
+   sudo -u sucrose /opt/sucrose/sucrose user add -db /var/lib/sucrose/sucrose.db NAME
+   sudo -u sucrose /opt/sucrose/sucrose subject add -db /var/lib/sucrose/sucrose.db phone uploader
+   ```
+
+Updating: copy the new binary over `/opt/sucrose/sucrose` and `systemctl restart
+sucrose`; database changes are applied when it starts.
 
 ## Backup and old data
 
@@ -132,5 +159,6 @@ server (sucrose.example.org), with the files in `deploy/`: `Caddyfile`, `sucrose
 | `sucrose prune -db FILE [-devicestatus-days 30] [-deleted-days 90] [-days 0]` | removes device status after 30 days and deleted documents after 90 days; `-days N` also removes entries and treatments older than N days; profiles, food and settings are kept; one log entry per run |
 
 Copy the backups off the server yourself (sucrose makes no outgoing connections).
-Restoring: stop the server, copy a backup over the database, start it
-([docs/deploy.md](docs/deploy.md), step 10).
+Restoring: `systemctl stop sucrose`; in `/var/lib/sucrose`, move `sucrose.db` aside and
+remove `sucrose.db-wal` and `sucrose.db-shm`; copy the backup to `sucrose.db` (owned by
+`sucrose`, mode 600); `systemctl start sucrose`. The phones upload what they still have.

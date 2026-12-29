@@ -1,4 +1,5 @@
-# Caddy configuration for sucrose on sucrose.example.org (docs/deploy.md).
+# Caddy configuration for sucrose (README.md, "Run (production)"). Replace
+# sucrose.example.org with your own host name.
 #
 # Caddy gets and renews the HTTPS certificate itself (Let's Encrypt), once the
 # host name points at this server and ports 80 and 443 are open.

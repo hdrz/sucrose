@@ -10,7 +10,7 @@ receives glucose, insulin, carbs and device status from the producer (AAPS on th
 phone), serves them to followers (AAPS in follower mode, xDrip+ in Nightscout-follower
 mode), and shows graphs and trends on a web page.
 - Design: `docs/design.md` (decisions agreed with the maintainer; it wins over anything
-  else). Roadmap and progress: `.claude/tasks/`.
+  else). Roadmap and progress: `.claude/tasks/` (kept out of the repository, like `private/`, which holds the maintainer's own deploy guide).
 - The API contract sucrose implements: `docs/nightscout-api-v3.md`.
 - Lessons carried over from an earlier project: `docs/LESSONS.md`.
 - A single static Go binary, `sucrose serve`, running as a systemd service **behind

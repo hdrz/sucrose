@@ -1,4 +1,4 @@
-# Removes old data (docs/deploy.md). Started once a month by sucrose-prune.timer;
+# Removes old data (README.md, "Run (production)"). Started once a month by sucrose-prune.timer;
 # run it by hand with: systemctl start sucrose-prune
 # Its output: journalctl -u sucrose-prune
 
@@ -10,6 +10,7 @@ After=sucrose.service
 Type=oneshot
 User=sucrose
 Group=sucrose
+# Your time zone (an example here).
 Environment=TZ=Europe/Berlin
 StateDirectory=sucrose
 StateDirectoryMode=0700

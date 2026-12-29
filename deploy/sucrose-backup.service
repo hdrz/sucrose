@@ -1,4 +1,4 @@
-# Backs up the database (docs/deploy.md). Started every night by
+# Backs up the database (README.md, "Run (production)"). Started every night by
 # sucrose-backup.timer; run it by hand with: systemctl start sucrose-backup
 # Its output: journalctl -u sucrose-backup
 
@@ -10,6 +10,7 @@ After=sucrose.service
 Type=oneshot
 User=sucrose
 Group=sucrose
+# Your time zone (an example here).
 Environment=TZ=Europe/Berlin
 StateDirectory=sucrose
 StateDirectoryMode=0700

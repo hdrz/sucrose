@@ -1,4 +1,4 @@
-# systemd unit for sucrose (docs/deploy.md). Install:
+# systemd unit for sucrose (README.md, "Run (production)"). Install:
 #   useradd --system --home /var/lib/sucrose --shell /usr/sbin/nologin sucrose
 #   usermod -aG sucrose caddy && systemctl restart caddy   # lets Caddy reach the socket
 #   install -D -m 755 sucrose-linux-amd64 /opt/sucrose/sucrose
@@ -17,6 +17,7 @@ After=network.target
 User=sucrose
 Group=sucrose
 # Only used for documents sent without utcOffset (AAPS always sends one).
+# Your time zone (an example here).
 Environment=TZ=Europe/Berlin
 # Creates /var/lib/sucrose, owned by the service user.
 StateDirectory=sucrose

@@ -6,6 +6,7 @@
 Description=sucrose nightly backup
 
 [Timer]
+# In your time zone (an example here).
 OnCalendar=*-*-* 03:30:00 Europe/Berlin
 Persistent=true
 

@@ -7,6 +7,7 @@
 Description=sucrose monthly prune
 
 [Timer]
+# In your time zone (an example here).
 OnCalendar=*-*-01 03:00:00 Europe/Berlin
 Persistent=true
 

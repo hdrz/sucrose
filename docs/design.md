@@ -458,7 +458,7 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   repository does HTTPS (Let's Encrypt) and proxies to the Unix socket.
 - Layout: `/opt/sucrose/sucrose`, `/var/lib/sucrose/sucrose.db`, socket
   `/run/sucrose/sucrose.sock`; system user `sucrose`, Caddy in its group; every
-  command runs as `sudo -u sucrose …`. `TZ=Europe/Berlin` in the unit (only used for
+  command runs as `sudo -u sucrose …`. `TZ` in the units set to the owner's time zone (only used for
   documents sent without `utcOffset`).
 - **Backup**: `sucrose backup -db DB -dir DIR [-keep 14]`: a consistent copy while the
   server runs (`VACUUM INTO`, compacted), checked with `PRAGMA integrity_check`,
