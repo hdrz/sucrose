@@ -107,6 +107,10 @@ const curvesOf = (status, dark, now) => {
     return { key: k, name: d.name, color, at: f.at, values: f[k] };
   });
 };
+// keepAt: the window w seconds wide that shows time t at fraction f of its width
+// (0 the left edge, 1 the right), moved left only as far as needed not to end
+// after end. A range change uses it to keep the picked time where it was.
+const keepAt = (t, f, w, end) => { const to = Math.min(t + (1 - f) * w, end); return { from: to - w, to } };
 // forecastEnd: the time of the last step of the longest curve (0 without curves).
 const forecastEnd = list => Math.max(0, ...list.map(c => c.at + (c.values.length - 1) * 300));
 // forecastAt: a curve's value at t (unix s), from the nearest 5-minute step; null outside it.
@@ -114,7 +118,7 @@ const forecastAt = (c, t) => { const i = Math.round((t - c.at) / 300); return i 
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt, forecastEnd }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt, forecastEnd, keepAt }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -207,11 +211,12 @@ const setX = (u, px) => u.setCursor({ left: Math.min(u.over.clientWidth - 1, Mat
 const hideX = u => u.setCursor({ left: -10, top: -10 });
 function arrowKeys(box, u) {
   box.onkeydown = e => {
-    if (e.key === "Escape") return hideX(u);
+    if (e.key === "Escape") { picked = null; return hideX(u) }
     if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
     e.preventDefault();
     const { min, max } = u.scales.x, stepBy = Math.max(300, (max - min) / 288) * (e.key === "ArrowLeft" ? -1 : 1);
-    setX(u, u.valToPos((u.cursor.left >= 0 ? u.posToVal(u.cursor.left, "x") : (min + max) / 2) + stepBy, "x"));
+    picked = (u.cursor.left >= 0 ? u.posToVal(u.cursor.left, "x") : (min + max) / 2) + stepBy;
+    setX(u, u.valToPos(picked, "x"));
   };
 }
 
@@ -260,6 +265,9 @@ function drawNow() {
 }
 
 /* ---------- now: chart ---------- */
+// picked: the time (unix s) chosen by a tap, a click or the arrow keys; null for
+// none. It stays picked through range changes and redraws while it is in view.
+let picked = null;
 let hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12), live = true, win = { from: 0, to: 0 }, data = NONE, shown = NONE, chart, panning = false, ticket = 0, failed = "";
 const isDark = () => matchMedia("(prefers-color-scheme: dark)").matches;
 const curves = () => curvesOf(status, isDark(), nowSec());
@@ -399,6 +407,7 @@ function drawReadout(u) {
 function drawChart() {
   const box = $("chart"), width = box.clientWidth; if (!width) return;
   const small = width < 640, glH = small ? 235 : Math.min(400, Math.max(270, innerHeight * .4));
+  if (picked != null && !(picked >= win.from && picked <= win.to)) picked = null; // out of view: no longer picked
   const at = chart && chart.cursor.left >= 0 ? chart.cursor.left : null, top = Math.max(260, ...shown.glucose.map(p => p[1] + 25), ...curves().flatMap(c => c.values.map(v => v + 25))), bottom = 40;
   chart?.destroy(); box.replaceChildren();
   const series = toSeries(data.glucose); if (!series[0].length) { series[0].push(win.from); series[1].push(null) }
@@ -407,10 +416,14 @@ function drawChart() {
     cursor: { y: false, points: cursorDot, drag: { x: false, y: false, setScale: false } },
     scales: { x: { time: false, range: () => [win.from, win.to] }, y: { range: () => [bottom - (top - bottom) * STRIP / glH, top] } },
     axes: axes(top, true), series: [{}, { stroke: rangeStroke, width: 2.5, points: { show: false } }],
-    hooks: { drawClear: [paintFuture, paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintForecast, paintProfile, paintExtremes], setCursor: [drawReadout] },
+    hooks: { drawClear: [paintFuture, paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintForecast, paintProfile, paintExtremes], setCursor: [drawReadout],
+      // The marker is placed once the chart is ready: uPlot draws its first frame a
+      // moment after it is made, and until then it cannot turn a time into a position.
+      ready: [u => { if (picked != null) setX(u, u.valToPos(picked, "x")); else if (at != null) setX(u, at); else drawReadout(u) }] },
   }, series, box);
   arrowKeys(box, u); dragToPan(box, u);
-  if (at != null) setX(u, at); else drawReadout(u);
+  // The mouse leaving the chart hides the cursor (uPlot); show the picked time again.
+  u.over.addEventListener("mouseleave", () => { if (picked != null) setX(u, u.valToPos(picked, "x")) });
 }
 function dragToPan(box, u) {
   let down = null;
@@ -427,7 +440,11 @@ function dragToPan(box, u) {
   const end = e => {
     if (!down) return;
     const was = panning; down = null; panning = false; box.classList.remove("panning");
-    if (was) loadChart(); else if (e.type === "pointerup" && e.pointerType !== "mouse") setX(u, e.clientX - u.over.getBoundingClientRect().left);
+    if (was) return loadChart();
+    if (e.type !== "pointerup") return;
+    // A tap or a click picks the time under it (a mouse cursor is already there).
+    if (e.pointerType !== "mouse") setX(u, e.clientX - u.over.getBoundingClientRect().left);
+    if (u.cursor.left >= 0) picked = u.posToVal(u.cursor.left, "x");
   };
   u.over.addEventListener("pointerup", end); u.over.addEventListener("pointercancel", end);
 }
@@ -716,7 +733,17 @@ const choose = (id, fn) => $(id).addEventListener("click", e => { const v = e.ta
 const syncUnits = () => { const u = oneOf(["mgdl", "mmol"], store.get("units"), "mgdl"); if (u !== units) { units = u; redraw() } };
 addEventListener("pageshow", syncUnits);
 addEventListener("storage", e => { if (e.key === "units") syncUnits() });
-choose("hours", v => { const end = win.to; hours = +v; store.set("hours", v); if (!live) win = { from: end - hours * 3600, to: end }; loadChart() });
+// A range change keeps the picked time at its place on the chart; without one, a
+// live view stays live and any other keeps its middle in the middle.
+choose("hours", v => {
+  const w0 = win.to - win.from, w = +v * 3600;
+  hours = +v; store.set("hours", v);
+  if (picked != null || !live) {
+    const t = picked != null ? picked : (win.from + win.to) / 2;
+    win = keepAt(t, (t - win.from) / w0, w, rightEnd(w)); live = atLive(w);
+  }
+  loadChart();
+});
 choose("period", v => { period = +v; store.set("period", v); showStats() });
 choose("agpMode", v => { mode = v; drawAgp() });
 $("prev").addEventListener("click", () => shift(-1));
