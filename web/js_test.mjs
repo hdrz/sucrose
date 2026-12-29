@@ -53,3 +53,20 @@ test("trend from the last 15 minutes: 1, 2, 3 mg/dL per minute are the steps", (
   assert.equal(lib.trendOf(two(3.5)), "DoubleUp");
   assert.equal(lib.trendOf([[0, 100], [300, 105]]), null); // no reading 15 minutes back
 });
+
+test("the date chooser's month: weeks from Sunday, padded, days without data off", () => {
+  const has = new Set(["2026-12-01", "2026-12-29"]);
+  const weeks = lib.monthGrid(2026, 11, d => has.has(lib.iso(d)));
+  assert.equal(weeks.length, 5); // 1 December 2026 is a Tuesday: 2 + 31 days fill five weeks
+  assert.ok(weeks.every(w => w.length === 7));
+  assert.equal(weeks[0][0], null); // Sunday 29 and Monday 30 November are not shown
+  assert.equal(weeks[0][1], null);
+  assert.equal(lib.iso(weeks[0][2].date), "2026-12-01");
+  assert.equal(weeks[0][2].on, true);
+  assert.equal(weeks[0][3].on, false); // 2 December: no data
+  assert.equal(lib.iso(weeks[4][2].date), "2026-12-29");
+  assert.equal(weeks[4][2].on, true);
+  assert.equal(weeks[4][4].date.getDate(), 31);
+  assert.equal(weeks[4][5], null);
+  assert.equal(lib.monthGrid(2026, 1, () => true).length, 4); // February 2026 starts on a Sunday: exactly four weeks
+});

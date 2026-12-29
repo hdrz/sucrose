@@ -12,6 +12,7 @@ const API = window.SAMPLE || {
   status: () => getJSON("/status"),
   ranges: () => getJSON("/ranges"),   // { veryLow, low, target, high, veryHigh } in mg/dL
   profile: () => getJSON("/profile"), // the same answer the Admin page uses; only active and switches are read here
+  days: () => getJSON(`/days?tz=${encodeURIComponent(zone())}`), // { days: ["2026-03-01", ...] }: the local dates with data
 };
 const NONE = { glucose: [], carbs: [], bolus: [], smb: [] };
 const loadRange = async (from, to) => { const d = await API.range(from, to), out = {}; for (const k in NONE) out[k] = (d[k] || []).map(p => [+p[0], +p[1]]); return out };
@@ -46,6 +47,14 @@ const midnight = (d = new Date(), add = 0) => new Date(d.getFullYear(), d.getMon
 const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 const sec = d => d.getTime() / 1000, nowSec = () => Date.now() / 1000;
 const sum = a => a.reduce((s, p) => s + p[1], 0);
+// monthGrid: month m (0 = January) of year y as weeks from Sunday (Israel); each
+// cell is null (another month) or { date, on }, on = isOn(date): can be chosen.
+const monthGrid = (y, m, isOn) => {
+  const cells = Array(new Date(y, m, 1).getDay()).fill(null);
+  for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) { const date = new Date(y, m, d); cells.push({ date, on: isOn(date) }) }
+  while (cells.length % 7) cells.push(null);
+  return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
+};
 const within = (d, a, b) => { const o = {}; for (const k in NONE) o[k] = d[k].filter(p => p[0] >= a && p[0] < b); return o };
 const nearest = (list, t, reach) => { let best = null; for (const p of list) if (Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p; return best };
 
@@ -76,7 +85,7 @@ const quantile = (a, q) => { const i = (a.length - 1) * q, f = Math.floor(i); re
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, iso }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -352,7 +361,6 @@ function drawWindow() {
   const st = stats(shown.glucose);
   press("hours", live || win.to - win.from === hours * 3600 ? hours : "");
   $("next").disabled = $("toNow").disabled = live;
-  $("date").max = iso(new Date()); $("date").value = iso(new Date(win.to * 1000 - 1000));
   $("winTitle").textContent = winLabel();
   $("winFigs").replaceChildren(
     fig("In range", st ? pct(st.share.target) : "–"), fig("Average", st ? gl(st.mean) : "–", unitName()), fig("Variation", st ? pct(st.cv) : "–", "CV"),
@@ -371,11 +379,12 @@ const goNow = () => { live = true; loadChart() };
 const shift = dir => { const w = win.to - win.from, t = nowSec(); let from = win.from + dir * w; if (from + w >= t) return goNow(); win = { from, to: from + w }; live = false; loadChart() };
 
 /* ---------- days ---------- */
-let daysShown = 12, minis = [], days;
+let daysShown = 12, daysEnd = null, minis = [], days; // daysEnd: the last day shown; null for today
 const splitDays = (d, first, n) => Array.from({ length: n }, (_, i) => { const date = midnight(first, i); return { date, from: sec(date), to: sec(midnight(date, 1)), ...within(d, sec(date), sec(midnight(date, 1))) } });
 async function showDays() {
-  const mine = ++ticket, first = midnight(new Date(), 1 - daysShown);
-  try { const d = await loadRange(sec(first), sec(midnight(new Date(), 1))); if (mine !== ticket) return; days = splitDays(d, first, daysShown).reverse() }
+  const last = daysEnd || midnight(), mine = ++ticket, first = midnight(last, 1 - daysShown);
+  $("daysToday").disabled = !daysEnd;
+  try { const d = await loadRange(sec(first), sec(midnight(last, 1))); if (mine !== ticket) return; days = splitDays(d, first, daysShown).reverse() }
   catch (e) { if (mine !== ticket) return; days = null; $("dayGrid").replaceChildren(el("p", { className: "note" }, `The days could not be loaded. ${e.message}. Reload to try again.`)); return }
   drawDays();
 }
@@ -393,6 +402,74 @@ function drawDays() {
     series: [{}, { stroke: rangeStroke, width: 2, points: { show: false } }], hooks: { drawClear: [paintBand], drawAxes: [paintExcursions] },
   }, s, plot)) }
 }
+
+/* ---------- date chooser ----------
+   A month calendar under a button: days with nothing stored (GET /days) and days
+   to come are gray and can't be chosen. Arrow keys move, Enter chooses, Esc closes. */
+let dataDays = null, firstDay = null, cal; // dataDays: a Set of "YYYY-MM-DD"; null when unknown (then every past day can be chosen)
+async function openCal(anchor, current, pick) {
+  if (cal && !cal.box.hidden) { const again = cal.anchor === anchor; closeCal(); if (again) return }
+  try { dataDays = new Set((await API.days()).days); firstDay = [...dataDays][0] } catch { dataDays = firstDay = null } // fresh each time: a day may have started
+  if (!cal) {
+    const nav = (label, dir) => el("button", { type: "button", className: "btn", "aria-label": label, onclick: () => turnMonth(dir) }, $(dir < 0 ? "prev" : "next").firstElementChild.cloneNode(true));
+    cal = { prev: nav("Previous month", -1), next: nav("Next month", 1), title: el("b", { "aria-live": "polite" }), grid: el("div", { className: "calgrid", role: "group" }), note: el("p", { className: "note" }) };
+    cal.box = el("div", { className: "cal", role: "dialog", "aria-label": "Choose a date", hidden: true },
+      el("div", { className: "calhead" }, cal.prev, cal.title, cal.next),
+      el("div", { className: "calgrid calwk", "aria-hidden": "true" }, ...Array.from({ length: 7 }, (_, i) => el("span", {}, dateText(new Date(2023, 0, 1 + i), { weekday: "narrow" })))), // 1 January 2023 was a Sunday
+      cal.grid, cal.note);
+    cal.box.addEventListener("keydown", calKey);
+    document.body.append(cal.box);
+  }
+  const today = midnight();
+  Object.assign(cal, { anchor, pick, focus: current && current <= today ? midnight(current) : today });
+  cal.month = new Date(cal.focus.getFullYear(), cal.focus.getMonth(), 1);
+  cal.note.textContent = dataDays ? "Gray days have no data." : "Which days have data could not be loaded.";
+  cal.box.hidden = false; anchor.setAttribute("aria-expanded", "true");
+  drawCal(); placeCal(); focusDay();
+}
+const canChoose = d => d <= midnight() && (!dataDays || dataDays.has(iso(d)));
+const monthOf = d => new Date(d.getFullYear(), d.getMonth(), 1);
+const earliest = () => firstDay ? new Date(+firstDay.slice(0, 4), firstDay.slice(5, 7) - 1, +firstDay.slice(8)) : null;
+function drawCal() {
+  const { month, focus } = cal, first = earliest(), sameDay = (a, b) => a && b && iso(a) === iso(b);
+  cal.title.textContent = dateText(month, { month: "long", year: "numeric" });
+  cal.prev.disabled = !!first && month <= monthOf(first);
+  cal.next.disabled = month >= monthOf(midnight());
+  cal.grid.replaceChildren(...monthGrid(month.getFullYear(), month.getMonth(), canChoose).flat().map(c => !c ? el("span") : el("button", {
+    type: "button", tabIndex: sameDay(c.date, focus) ? 0 : -1, className: sameDay(c.date, midnight()) ? "today" : "",
+    "aria-disabled": String(!c.on), "aria-label": dateText(c.date, { weekday: "long", month: "long", day: "numeric" }) + (c.on ? "" : ", no data"),
+    onclick: () => { if (c.on) { const pick = cal.pick; closeCal(); pick(c.date) } },
+  }, String(c.date.getDate()))));
+}
+const focusDay = () => cal.grid.querySelector("[tabindex='0']")?.focus();
+function turnMonth(dir) {
+  const m = new Date(cal.month.getFullYear(), cal.month.getMonth() + dir, 1), last = new Date(m.getFullYear(), m.getMonth() + 1, 0);
+  cal.month = m; cal.focus = new Date(m.getFullYear(), m.getMonth(), Math.min(cal.focus.getDate(), last.getDate()));
+  if (cal.focus > midnight()) cal.focus = midnight();
+  drawCal();
+  if ((dir < 0 ? cal.prev : cal.next).disabled) focusDay(); // the arrow just pressed is off now: keep the focus in the calendar
+}
+function calKey(e) {
+  if (e.key === "Escape") { e.preventDefault(); closeCal(true); return }
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+  if (!step || !cal.grid.contains(e.target)) return;
+  e.preventDefault();
+  let d = midnight(cal.focus, step); const first = earliest();
+  if (d > midnight()) d = midnight(); if (first && d < first) d = first;
+  cal.focus = d; cal.month = monthOf(d); drawCal(); focusDay();
+}
+function placeCal() { // under the button, inside the window; above it when there is no room below
+  const r = cal.anchor.getBoundingClientRect(), w = Math.min(320, innerWidth - 32);
+  cal.box.style.width = w + "px"; // first, so the height below is the one at this width
+  const h = cal.box.offsetHeight, top = r.bottom + 8 + h > innerHeight && r.top - 8 - h > 0 ? r.top - 8 - h : r.bottom + 8;
+  Object.assign(cal.box.style, { left: scrollX + Math.max(16, Math.min(r.right - w, innerWidth - w - 16)) + "px", top: scrollY + top + "px" });
+}
+function closeCal(refocus) {
+  if (!cal || cal.box.hidden) return;
+  cal.box.hidden = true; cal.anchor.setAttribute("aria-expanded", "false");
+  if (refocus) cal.anchor.focus();
+}
+document.addEventListener("pointerdown", e => { if (cal && !cal.box.hidden && !cal.box.contains(e.target) && !cal.anchor.contains(e.target)) closeCal() });
 
 /* ---------- statistics (computed by the server: GET /stats) ---------- */
 // The Statistics view shows the server's report; only "All days" draws the raw
@@ -520,17 +597,23 @@ function drawAgp() {
   u.over.addEventListener("pointerdown", touch); u.over.addEventListener("pointermove", touch);
 }
 
-/* ---------- views: #now, #2026-12-27, #days, #stats ---------- */
+/* ---------- views: #timeline (the "now" view; also #now), #2026-12-27, #days, #days/2026-12-27, #stats ---------- */
 let view;
+const dayOf = m => m && new Date(+m[1], m[2] - 1, +m[3]);
 function route() {
-  const h = location.hash.slice(1), m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(h);
-  view = h === "days" || h === "stats" ? h : "now";
+  closeCal();
+  const h = location.hash.slice(1), m = /^(\d{4})-(\d\d)-(\d\d)$/.exec(h), dm = /^days\/(\d{4})-(\d\d)-(\d\d)$/.exec(h);
+  view = h === "days" || dm ? "days" : h === "stats" ? h : "now";
   for (const v of ["now", "days", "stats"]) $("view-" + v).hidden = v !== view;
   for (const a of document.querySelectorAll("[data-nav]")) a.dataset.nav === view ? a.setAttribute("aria-current", "page") : a.removeAttribute("aria-current");
-  if (view === "days") return showDays();
+  if (view === "days") {
+    const end = dayOf(dm), last = end && end < midnight() ? end : null;
+    if (String(last) !== String(daysEnd)) daysShown = 12; // another day chosen: start again with 12
+    daysEnd = last; return showDays();
+  }
   if (view === "stats") return showStats();
   loadNow(); loadProfile();
-  const d = m && new Date(+m[1], m[2] - 1, +m[3]);
+  const d = dayOf(m);
   if (d && d < midnight()) showDate(d); else { hours = oneOf([3, 6, 12, 24, 48, 168], +store.get("hours"), 12); goNow() }
 }
 const redraw = () => { if (view === "now") { drawNow(); drawWindow() } else if (view === "days") drawDays(); else drawStats() };
@@ -542,8 +625,10 @@ choose("agpMode", v => { mode = v; drawAgp() });
 $("prev").addEventListener("click", () => shift(-1));
 $("next").addEventListener("click", () => shift(1));
 $("toNow").addEventListener("click", goNow);
-$("date").addEventListener("click", e => { try { e.target.showPicker() } catch {} });
-$("date").addEventListener("change", e => { const [y, m, d] = e.target.value.split("-"); if (y > 1999) { const day = new Date(y, m - 1, d); if (day < midnight()) showDate(day); else goNow() } });
+$("date").addEventListener("click", () => openCal($("date"), live ? midnight() : new Date(win.to * 1000 - 1000), d => d < midnight() ? showDate(d) : goNow()));
+$("daysDate").addEventListener("click", () => openCal($("daysDate"), daysEnd || midnight(), d => { location.hash = d < midnight() ? "#days/" + iso(d) : "#days" }));
+$("daysToday").addEventListener("click", () => { location.hash = "#days" });
+addEventListener("resize", () => { if (cal && !cal.box.hidden) placeCal() });
 $("log").addEventListener("toggle", () => { if ($("log").open) drawLog() });
 $("more").addEventListener("click", () => { daysShown += 12; showDays() });
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { readColors(); redraw() });

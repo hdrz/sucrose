@@ -14,7 +14,7 @@
 <div class="wrap top">
   <b>sucrose</b>
   <nav aria-label="Views">
-    <a href="#now" data-nav="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c4 0 4-8 8-8s4 11 10 7"/></svg>Now</a>
+    <a href="#timeline" data-nav="now"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 14c4 0 4-8 8-8s4 11 10 7"/></svg>Timeline</a>
     <a href="#days" data-nav="days"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg>Days</a>
     <a href="#stats" data-nav="stats"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 20v-7M12 20V4M19 20v-11"/></svg>Statistics</a>
     <a href="/admin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="2.6"/><circle cx="8" cy="17" r="2.6"/></svg>Admin</a>
@@ -37,7 +37,7 @@
     </div>
     <div class="step">
       <button class="btn" id="prev" aria-label="Earlier"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button>
-      <label class="btn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg><input type="date" id="date" aria-label="Choose a date"></label>
+      <button class="btn" id="date" aria-label="Choose a date" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg></button>
       <button class="btn" id="next" aria-label="Later"><svg viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></button>
       <button class="btn" id="toNow">Now</button>
     </div>
@@ -53,7 +53,8 @@
 </main>
 
 <main class="wrap" id="view-days" hidden>
-  <div class="title"><div><h1>Day by day</h1><p class="note" id="daysNote">Each day on the same scale. Open one to see its carbs and insulin.</p></div></div>
+  <div class="title"><div><h1>Day by day</h1><p class="note" id="daysNote">Each day on the same scale. Open one to see its carbs and insulin.</p></div>
+    <div class="step"><button class="btn" id="daysToday">Today</button><button class="btn" id="daysDate" aria-label="Choose a date" aria-haspopup="dialog" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM4 10h16M8 3v4M16 3v4"/></svg></button></div></div>
   <div class="grid" id="dayGrid"></div>
   <button class="btn more" id="more">Show 12 earlier days</button>
 </main>

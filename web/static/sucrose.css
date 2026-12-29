@@ -45,7 +45,6 @@ nav svg { display: none }
 .btn:hover { background: var(--grid) }
 .btn:disabled { opacity: .4; cursor: default }
 svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round }
-.btn input { position: absolute; inset: 0; opacity: 0; width: 100%; cursor: pointer }
 .btn:focus-within { outline: 2px solid var(--fg); outline-offset: 2px }
 
 /* now */
@@ -133,6 +132,19 @@ th:last-child, td:last-child { padding-right: 0 }
 .day header { display: flex; justify-content: space-between; align-items: baseline; border-top: 1px solid var(--grid); padding-top: 9px }
 .day header b { font-weight: 600 } .day header strong { font-size: 20px; font-weight: 650 }
 .day:hover header { border-color: var(--fg) }
+
+/* the date chooser: a month calendar under its button */
+.cal { position: absolute; z-index: 20; background: var(--bg); border: 1px solid var(--grid); border-radius: 14px; padding: 12px; box-shadow: 0 8px 28px rgb(0 0 0 / .18) }
+.calhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px }
+.calhead b { font-weight: 650 }
+.calgrid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; text-align: center }
+.calwk span { color: var(--mute); font-size: 13px; padding-block: 4px }
+.calgrid button { min-height: 40px; border: 0; border-radius: 9px; background: none; color: var(--fg); font: inherit; font-weight: 550; cursor: pointer }
+.calgrid button:hover { background: var(--field) }
+.calgrid button[aria-disabled=true] { color: var(--mute); opacity: .45; font-weight: 400; cursor: default; background: none }
+.calgrid button.today { box-shadow: inset 0 0 0 1.5px var(--fg) }
+.calgrid button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px }
+.cal .note { margin: 8px 0 0; font-size: 13px }
 .day .u-wrap { pointer-events: none }
 .more { display: block; margin: 32px auto 0 }
 footer.wrap { color: var(--mute); font-size: 14px; padding-block: 40px 32px }
