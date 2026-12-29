@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"time"
-	_ "time/tzdata" // the time zone table is compiled in, so any server (or Windows) knows every zone
+	_ "time/tzdata" // the time zone table is compiled in, so a server without one knows every zone
 
 	"sucrose/internal/stats"
 )

@@ -36,7 +36,7 @@ How the maintainer likes to work (agreed on the earlier project):
   `./sucrose` in the repo root (git-ignored) and give the run command, not a build
   command.
 - Release binaries in `dist/` **only on request** ("build release", "build dist", …):
-  build both (see Workflow) from the current branch, and note in `dist/BUILD.txt` when
+  build the Linux binary (see Workflow) from the current branch, and note in `dist/BUILD.txt` when
   the branch is not merged.
 - "**merge**": merge with `--no-ff`, delete the branch, record the merge in the roadmap,
   then push `main` (standing permission, see Limits).
@@ -158,12 +158,11 @@ Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of S
   `go list -deps -f '{{with .Module}}{{.Path}} {{.Version}}{{end}}' ./cmd/sucrose`
   against GitHub's advisory database and make sure the Go toolchain is the newest
   patch release.
-- **Release binaries** (on request only): always build **both**, from the same commit, into `dist/`
-  (git-ignored), then update `dist/BUILD.txt` (one line per binary: commit, date,
-  branch if not merged) and `dist/SHA256SUMS`:
+- **Release binary** (on request only): sucrose runs only on a Linux host (maintainer,
+  2026-12-29), so build only Linux amd64, into `dist/` (git-ignored), then update
+  `dist/BUILD.txt` (commit, date, branch if not merged) and `dist/SHA256SUMS`:
   ```
-  GOOS=linux   GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/sucrose-linux-amd64       ./cmd/sucrose
-  GOOS=windows GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/sucrose-windows-amd64.exe ./cmd/sucrose
+  GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o dist/sucrose-linux-amd64 ./cmd/sucrose
   ```
 
 ## Limits: ask the maintainer first
