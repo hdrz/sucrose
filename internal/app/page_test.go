@@ -448,3 +448,21 @@ func TestTimelineTabOnEveryPage(t *testing.T) {
 		}
 	}
 }
+
+func TestOneMenuOnEveryPage(t *testing.T) {
+	h, _ := newPage(t)
+	menu := func(path string) string {
+		body := get(h, path).Body.String()
+		start, end := strings.Index(body, "<nav"), strings.Index(body, "</nav>")
+		if start < 0 || end < start {
+			t.Fatalf("%s has no menu", path)
+		}
+		return strings.ReplaceAll(body[start:end], ` aria-current="page"`, "") // the only allowed difference
+	}
+	if home, admin := menu("/"), menu("/admin"); home != admin {
+		t.Errorf("the menus differ:\n/      %s\n/admin %s", home, admin)
+	}
+	if !strings.Contains(get(h, "/admin").Body.String(), `href="/admin" data-nav="admin" aria-current="page"`) {
+		t.Error("on the admin page, Admin is not marked as the current tab")
+	}
+}

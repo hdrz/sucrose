@@ -355,6 +355,8 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   that hands its pure functions to the Node tests; statistics from Go (below). Later
   design rounds are merged three ways (base: the previous design) so these changes
   stay.
+- One menu for all pages: `web/templates/nav.html`, included by `home.html` and
+  `admin.html` (2026-12-29; the two design files had kept a copy each).
 - Views: **Timeline** (called Now until 2026-12-29; current glucose, trend, status; a pannable graph with carbs, bolus,
   SMB; 3 h – 7 d with date stepping; window figures; a list of carbs and insulin),
   **Days** (each day small on one scale, 12 at a time ending on a chosen day; a
