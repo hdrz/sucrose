@@ -32,7 +32,7 @@ type Store struct {
 // applies any migrations the file does not have yet. It refuses a database
 // written by a newer sucrose.
 func Open(path string) (*Store, error) {
-	// Settings for every connection the pool opens (docs/LESSONS.md):
+	// Settings for every connection the pool opens:
 	// wait up to 5 s for a lock, enforce foreign keys, and start transactions with
 	// BEGIN IMMEDIATE so two writers never deadlock upgrading read → write.
 	q := url.Values{}
