@@ -44,7 +44,8 @@ func TestBackupIsAConsistentCheckedCopy(t *testing.T) {
 
 func TestPrune(t *testing.T) {
 	st, path := openTemp(t)
-	now := time.Date(2026, 12, 28, 3, 30, 0, 0, time.UTC)
+	// The real clock: DeleteDoc stamps the deletion with it, and the rules are measured from now.
+	now := time.Now().UTC()
 	ms := func(d int) int64 { return now.AddDate(0, 0, -d).UnixMilli() }
 	seedAt := func(col, id string, daysAgo int, extra string) {
 		t.Helper()
