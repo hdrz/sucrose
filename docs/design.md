@@ -379,6 +379,27 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   length and the 4-hour block most start in. "All days" draws raw readings from
   `/data`. The Timeline and Days views keep their small figures in the browser
   (sucrose.js, tested with Node). 90 days on demo.db: 165 ms, 40 KB.
+- **Forecast** (maintainer, 2026-12-29): AAPS's prediction curves from the latest
+  device status, drawn on the live Timeline only. AAPS sends up to five lists in
+  `openaps.suggested.predBGs` (and `enacted` when it acted): IOB (insulin only), COB
+  (with carbs), UAM (unannounced meal), ZT (zero temp) and aCOB (old AMA, left out);
+  mg/dL every 5 minutes from the result's `timestamp`, up to 48 (4 hours). There is
+  no single "projected" curve: AAPS's own graph draws these series. The newer of
+  suggested and enacted is used, as Nightscout does. `/status` carries them as
+  `forecast` (`at` in Unix seconds, lists per curve) when not older than 15 minutes,
+  plus the settings as `curves`.
+  - Settings on the Admin page (under the ranges, `POST /admin/forecast`, audited as
+    `config.forecast`, kept on the server like the ranges): a checkbox and a color
+    per curve; IOB and COB on by default; AAPS's colors (IOB #1e88e5, COB #fb8c00,
+    UAM #c9bd60, ZT #00d2d2; in dark mode a default color takes AAPS's lighter one,
+    a chosen color stays).
+  - Drawing: regular dashed lines (drawn on the canvas, so the glucose line and its
+    gaps are untouched). With a forecast to draw, the live view keeps its length and
+    a third of it, at most 4 hours, comes after now, shaded faintly: 3 h = 2 h + 1 h,
+    6 h = 4 + 2, 12 h = 8 + 4, 24 h = 20 + 4. Dragging can go up to the forecast's
+    end. Over the forecast the readout shows each curve's value. Past days: none.
+  - `demo-forecast.sh` uploads a fresh AAPS-like forecast through the API, as
+    demo.db's device status is days old.
 - **Date chooser** (maintainer, 2026-12-29): one month calendar of our own, on the
   Timeline and Days views (the browser's date input cannot gray single days). Weeks
   start on Sunday. A day with anything stored (a reading, a treatment or a device
