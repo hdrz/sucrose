@@ -416,12 +416,14 @@ function drawChart() {
     cursor: { y: false, points: cursorDot, drag: { x: false, y: false, setScale: false } },
     scales: { x: { time: false, range: () => [win.from, win.to] }, y: { range: () => [bottom - (top - bottom) * STRIP / glH, top] } },
     axes: axes(top, true), series: [{}, { stroke: rangeStroke, width: 2.5, points: { show: false } }],
-    hooks: { drawClear: [paintFuture, paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintForecast, paintProfile, paintExtremes], setCursor: [drawReadout] },
+    hooks: { drawClear: [paintFuture, paintBand], drawAxes: [paintExcursions, paintTreatments], draw: [paintForecast, paintProfile, paintExtremes], setCursor: [drawReadout],
+      // The marker is placed once the chart is ready: uPlot draws its first frame a
+      // moment after it is made, and until then it cannot turn a time into a position.
+      ready: [u => { if (picked != null) setX(u, u.valToPos(picked, "x")); else if (at != null) setX(u, at); else drawReadout(u) }] },
   }, series, box);
   arrowKeys(box, u); dragToPan(box, u);
   // The mouse leaving the chart hides the cursor (uPlot); show the picked time again.
   u.over.addEventListener("mouseleave", () => { if (picked != null) setX(u, u.valToPos(picked, "x")) });
-  if (picked != null) setX(u, u.valToPos(picked, "x")); else if (at != null) setX(u, at); else drawReadout(u);
 }
 function dragToPan(box, u) {
   let down = null;
