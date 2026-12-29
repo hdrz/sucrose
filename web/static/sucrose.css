@@ -141,7 +141,8 @@ th:last-child, td:last-child { padding-right: 0 }
 .calwk span { color: var(--mute); font-size: 13px; padding-block: 4px }
 .calgrid button { min-height: 40px; border: 0; border-radius: 9px; background: none; color: var(--fg); font: inherit; font-weight: 550; cursor: pointer }
 .calgrid button:hover { background: var(--field) }
-.calgrid button[aria-disabled=true] { color: var(--mute); opacity: .45; font-weight: 400; cursor: default; background: none }
+.calgrid button.empty { color: var(--mute); font-weight: 400 }
+.calgrid button[aria-disabled=true] { color: var(--mute); opacity: .3; font-weight: 400; cursor: default; background: none }
 .calgrid button.today { box-shadow: inset 0 0 0 1.5px var(--fg) }
 .calgrid button:focus-visible { outline: 2px solid var(--fg); outline-offset: 1px }
 .cal .note { margin: 8px 0 0; font-size: 13px }

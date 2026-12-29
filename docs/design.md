@@ -379,9 +379,10 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   (sucrose.js, tested with Node). 90 days on demo.db: 165 ms, 40 KB.
 - **Date chooser** (maintainer, 2026-12-29): one month calendar of our own, on the
   Timeline and Days views (the browser's date input cannot gray single days). Weeks
-  start on Sunday. A day can be chosen when anything is stored for it (a reading, a
-  treatment or a device status, so days with the sensor off can be looked at); days
-  with nothing, and days to come, are gray. `GET /days?tz=Area/City` gives every
+  start on Sunday. A day with anything stored (a reading, a treatment or a device
+  status) is shown normally; a day with nothing stored, between the first stored day
+  and today, is gray but can be chosen, to look at the gap (2026-12-29); days before
+  the first stored day, and days to come, are faded and can't be chosen. `GET /days?tz=Area/City` gives every
   local date with data: the store returns the distinct quarter hours with data (every
   zone's offset is whole quarter hours, so a quarter never spans two local days),
   Go turns them into dates. A year: about 70 ms, 5 KB, fetched each time the

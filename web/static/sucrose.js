@@ -48,13 +48,18 @@ const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")
 const sec = d => d.getTime() / 1000, nowSec = () => Date.now() / 1000;
 const sum = a => a.reduce((s, p) => s + p[1], 0);
 // monthGrid: month m (0 = January) of year y as weeks from Sunday (Israel); each
-// cell is null (another month) or { date, on }, on = isOn(date): can be chosen.
-const monthGrid = (y, m, isOn) => {
+// cell is null (another month) or { date, state }, state = stateOf(date).
+const monthGrid = (y, m, stateOf) => {
   const cells = Array(new Date(y, m, 1).getDay()).fill(null);
-  for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) { const date = new Date(y, m, d); cells.push({ date, on: isOn(date) }) }
+  for (let d = 1; d <= new Date(y, m + 1, 0).getDate(); d++) { const date = new Date(y, m, d); cells.push({ date, state: stateOf(date) }) }
   while (cells.length % 7) cells.push(null);
   return Array.from({ length: cells.length / 7 }, (_, i) => cells.slice(i * 7, i * 7 + 7));
 };
+// dayState: "data" (something stored that day), "empty" (nothing stored, but
+// between the first stored day and today: shown gray, can be chosen to see the
+// gap) or "off" (before the first stored day, or to come: can't be chosen).
+// has: the Set of dates with data, null when unknown (then every past day is "data").
+const dayState = (d, has, first, today) => d > today ? "off" : !has ? "data" : has.has(iso(d)) ? "data" : first && d >= first ? "empty" : "off";
 const within = (d, a, b) => { const o = {}; for (const k in NONE) o[k] = d[k].filter(p => p[0] >= a && p[0] < b); return o };
 const nearest = (list, t, reach) => { let best = null; for (const p of list) if (Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p; return best };
 
@@ -85,7 +90,7 @@ const quantile = (a, q) => { const i = (a.length - 1) * q, f = Math.floor(i); re
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, iso }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -404,8 +409,9 @@ function drawDays() {
 }
 
 /* ---------- date chooser ----------
-   A month calendar under a button: days with nothing stored (GET /days) and days
-   to come are gray and can't be chosen. Arrow keys move, Enter chooses, Esc closes. */
+   A month calendar under a button. Days with nothing stored (GET /days) are gray
+   but can be chosen, to see a gap; days before the first stored day and days to
+   come are faded and can't. Arrow keys move, Enter chooses, Esc closes. */
 let dataDays = null, firstDay = null, cal; // dataDays: a Set of "YYYY-MM-DD"; null when unknown (then every past day can be chosen)
 async function openCal(anchor, current, pick) {
   if (cal && !cal.box.hidden) { const again = cal.anchor === anchor; closeCal(); if (again) return }
@@ -423,11 +429,11 @@ async function openCal(anchor, current, pick) {
   const today = midnight();
   Object.assign(cal, { anchor, pick, focus: current && current <= today ? midnight(current) : today });
   cal.month = new Date(cal.focus.getFullYear(), cal.focus.getMonth(), 1);
-  cal.note.textContent = dataDays ? "Gray days have no data." : "Which days have data could not be loaded.";
+  cal.note.textContent = dataDays ? "Gray days have nothing stored." : "Which days have data could not be loaded.";
   cal.box.hidden = false; anchor.setAttribute("aria-expanded", "true");
   drawCal(); placeCal(); focusDay();
 }
-const canChoose = d => d <= midnight() && (!dataDays || dataDays.has(iso(d)));
+const stateOf = d => dayState(d, dataDays, earliest(), midnight());
 const monthOf = d => new Date(d.getFullYear(), d.getMonth(), 1);
 const earliest = () => firstDay ? new Date(+firstDay.slice(0, 4), firstDay.slice(5, 7) - 1, +firstDay.slice(8)) : null;
 function drawCal() {
@@ -435,10 +441,11 @@ function drawCal() {
   cal.title.textContent = dateText(month, { month: "long", year: "numeric" });
   cal.prev.disabled = !!first && month <= monthOf(first);
   cal.next.disabled = month >= monthOf(midnight());
-  cal.grid.replaceChildren(...monthGrid(month.getFullYear(), month.getMonth(), canChoose).flat().map(c => !c ? el("span") : el("button", {
-    type: "button", tabIndex: sameDay(c.date, focus) ? 0 : -1, className: sameDay(c.date, midnight()) ? "today" : "",
-    "aria-disabled": String(!c.on), "aria-label": dateText(c.date, { weekday: "long", month: "long", day: "numeric" }) + (c.on ? "" : ", no data"),
-    onclick: () => { if (c.on) { const pick = cal.pick; closeCal(); pick(c.date) } },
+  cal.grid.replaceChildren(...monthGrid(month.getFullYear(), month.getMonth(), stateOf).flat().map(c => !c ? el("span") : el("button", {
+    type: "button", tabIndex: sameDay(c.date, focus) ? 0 : -1, className: (c.state === "empty" ? "empty " : "") + (sameDay(c.date, midnight()) ? "today" : ""),
+    "aria-disabled": String(c.state === "off"),
+    "aria-label": dateText(c.date, { weekday: "long", month: "long", day: "numeric" }) + { data: "", empty: ", nothing stored", off: ", not available" }[c.state],
+    onclick: () => { if (c.state !== "off") { const pick = cal.pick; closeCal(); pick(c.date) } },
   }, String(c.date.getDate()))));
 }
 const focusDay = () => cal.grid.querySelector("[tabindex='0']")?.focus();
