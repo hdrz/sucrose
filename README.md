@@ -4,9 +4,9 @@ A small, fast Nightscout-compatible server for one person's diabetes data: AAPS
 uploads to it, AAPS and xDrip+ followers read from it, and a web page shows graphs.
 One static Go binary and one SQLite file. Design: [docs/design.md](docs/design.md).
 
-Status: early development (web users and database; no API yet).
+Status: early development.
 
-## Build (developers)
+## Build
 
 Needs Go 1.26 or newer.
 
@@ -19,7 +19,7 @@ CGO_ENABLED=0 go build ./cmd/sucrose
 
 `./sucrose` alone lists every command; `./sucrose COMMAND -h` explains one and its
 options (for example `./sucrose backup -h`). Every command needs `-db FILE`. Only
-`serve` creates the database; the others refuse a path that does not exist, so a
+`serve` creates the database if it does not exist; the others refuse a path that does not exist, so a
 typo cannot make a second, empty database. The sections below show the commands in
 use.
 
