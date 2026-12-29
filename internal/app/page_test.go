@@ -629,3 +629,14 @@ func TestFormPostOverPlainHTTPFromAnotherDevice(t *testing.T) {
 		t.Errorf("another site's origin: %d, want 403", w.Code)
 	}
 }
+
+// The AGPL asks a changed version run for others to offer its source: every
+// page links to it.
+func TestEveryPageLinksToTheSource(t *testing.T) {
+	h, _ := newPage(t)
+	for _, path := range []string{"/", "/admin"} {
+		if !strings.Contains(get(h, path).Body.String(), `<a href="https://github.com/hdrz/sucrose">Source</a>`) {
+			t.Errorf("%s has no link to the source", path)
+		}
+	}
+}
