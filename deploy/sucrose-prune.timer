@@ -1,13 +1,13 @@
-# Runs sucrose-prune.service every Sunday at 03:00 local time, half an hour before
-# that night's backup. Persistent: a run missed while the server was off happens
+# Runs sucrose-prune.service on the 1st of each month at 03:00 local time, half an
+# hour before that night's backup. Persistent: a run missed while the server was off happens
 # at the next start.
 # Next run: systemctl list-timers sucrose-prune
 
 [Unit]
-Description=sucrose weekly prune
+Description=sucrose monthly prune
 
 [Timer]
-OnCalendar=Sun *-*-* 03:00:00 Europe/Berlin
+OnCalendar=*-*-01 03:00:00 Europe/Berlin
 Persistent=true
 
 [Install]

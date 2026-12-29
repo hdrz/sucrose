@@ -1,7 +1,7 @@
 package main
 
 // backup and prune, run by sucrose-backup.timer (nightly) and sucrose-prune.timer
-// (weekly) (docs/design.md, "Operations").
+// (monthly) (docs/design.md, "Operations").
 
 import (
 	"flag"
