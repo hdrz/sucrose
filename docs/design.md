@@ -450,6 +450,13 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   JavaScript or style attributes); every page, `/data`, `/status` and `/static/` need
   the login; the page writes text only, never HTML.
 
+## License (maintainer, 2026-12-29)
+
+AGPL-3.0-or-later, as Nightscout and AndroidAPS ("version 3 of the License, or (at
+your option) any later version"); `LICENSE` is the same text as theirs. Copyright
+"the sucrose contributors". Every dependency is permissive (BSD, MIT, ISC) and so
+compatible; new ones must be too.
+
 ## Operations (maintainer, 2026-12-28, PR 14)
 
 - Server: a new VPS, Ubuntu, amd64; host name **sucrose.example.org** (A/AAAA

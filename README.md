@@ -162,3 +162,31 @@ Copy the backups off the server yourself (sucrose makes no outgoing connections)
 Restoring: `systemctl stop sucrose`; in `/var/lib/sucrose`, move `sucrose.db` aside and
 remove `sucrose.db-wal` and `sucrose.db-shm`; copy the backup to `sucrose.db` (owned by
 `sucrose`, mode 600); `systemctl start sucrose`. The phones upload what they still have.
+
+## License
+
+    sucrose - a small Nightscout-compatible server for one person's diabetes data
+    Copyright (C) 2026 the sucrose contributors
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as published
+    by the Free Software Foundation, either version 3 of the License, or
+    (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+
+The full text is in [LICENSE](LICENSE); it is the same license as Nightscout's and
+AndroidAPS's (AGPL-3.0-or-later). If you run a changed version for other people,
+the AGPL asks you to offer them its source.
+
+sucrose includes uPlot (MIT, `web/static/uPlot-LICENSE.txt`) and Go modules under
+BSD, MIT and ISC licenses (see `go.mod`); all allow this.
+
+sucrose is not a medical device. Check your pump or CGM app before acting on a
+number.

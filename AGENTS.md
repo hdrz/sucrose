@@ -88,7 +88,8 @@ Allowed without asking:
   2026-12-28, PR 10)
 
 **Any other dependency (Go module or JS library) requires the maintainer's approval
-first.** No web frameworks, ORMs, router libraries, CSS frameworks or JS frameworks.
+first**, and its license must allow use in an AGPL-3.0-or-later program (sucrose's
+license, as Nightscout's and AAPS's; `LICENSE`). No web frameworks, ORMs, router libraries, CSS frameworks or JS frameworks.
 Front-end code is plain HTML and CSS plus a small amount of plain JavaScript.
 
 ## Security rules
