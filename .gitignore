@@ -5,3 +5,8 @@
 /dist
 /cgi-app-kit.zip
 /sucrose.log
+
+# Kept private (not published): the deploy guide and real deploy files, the
+# pre-cleanup backup, and the roadmap diary.
+/private/
+/.claude/tasks/
