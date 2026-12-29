@@ -176,6 +176,7 @@ footer.wrap { color: var(--mute); font-size: 14px; padding-block: 40px 32px }
 /* added by sucrose to this design */
 a.btn { color: var(--fg); text-decoration: none }
 .foot { display: flex; flex-wrap: wrap; align-items: center; gap: 14px; margin-top: 16px }
+.foot a { color: inherit }
 .figs .weak dd:not(.sub) { color: var(--mute) }
 @media (max-width: 520px) { .events th:nth-child(3), .events td:nth-child(3) { display: none } }
 
