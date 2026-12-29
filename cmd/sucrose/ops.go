@@ -91,7 +91,7 @@ func pruneCommand(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	dbPath := fs.String("db", "", "SQLite database `FILE`")
 	var r store.PruneRules
-	fs.IntVar(&r.DeviceStatusDays, "devicestatus-days", 90, "remove device status older than this many `days` (0: keep)")
+	fs.IntVar(&r.DeviceStatusDays, "devicestatus-days", 30, "remove device status older than this many `days` (0: keep)")
 	fs.IntVar(&r.DeletedDays, "deleted-days", 90, "remove documents deleted more than this many `days` ago (0: keep)")
 	fs.IntVar(&r.Days, "days", 0, "remove entries, treatments and device status older than this many `days` (0: keep)")
 	if err := fs.Parse(args); err != nil {

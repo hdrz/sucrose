@@ -313,8 +313,8 @@ Other tables (ordinary columns): `users (name, password_hash)`,
 - Rare filters use `json_extract(doc, ?)`; the field name is validated
   (`[A-Za-z0-9_.]`) and passed as a parameter.
 - Expected size: entries ~35 MB/year, treatments ~35 MB/year, devicestatus ~2–3 MB/day.
-- TODO (maintainer): retention – suggested: keep `devicestatus` 90 days, entries and
-  treatments forever.
+- Retention: see "Operations" (device status 30 days, entries and treatments kept
+  unless `-days` is given).
 
 ### SQLite connection settings
 
@@ -427,8 +427,10 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   named `sucrose-YYYYMMDD-HHMM.db`, the newest 14 kept, folder and files readable by
   `sucrose` only. Copying them off the server is the owner's job (sucrose makes no
   outgoing connections). Restore: stop, copy back, start.
-- **Retention**: `sucrose prune -db DB [-devicestatus-days 90] [-deleted-days 90]
-  [-days 0]`: device status older than 90 days, documents marked deleted more than 90
+- **Retention**: `sucrose prune -db DB [-devicestatus-days 30] [-deleted-days 90]
+  [-days 0]`: device status older than 30 days (maintainer, 2026-12-29; was 90: only
+  the newest is shown, by the page and by followers; older ones only explain past
+  loop decisions; at 2–3 MB a day, 30 days is ~75 MB), documents marked deleted more than 90
   days ago, and (with `-days N`, off by default) entries, treatments and device
   status older than N days are removed. Profiles, food and settings are never
   removed (small; the newest profile must stay). One audit row per run

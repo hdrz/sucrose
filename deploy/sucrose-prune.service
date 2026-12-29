@@ -13,9 +13,10 @@ Group=sucrose
 Environment=TZ=Europe/Berlin
 StateDirectory=sucrose
 StateDirectoryMode=0700
-# Device status and deleted documents after 90 days; add "-days N" to also remove
+# Device status after 30 days (only the newest is shown; older ones only explain past
+# loop decisions), deleted documents after 90 days; add "-days N" to also remove
 # entries and treatments older than N days.
-ExecStart=/opt/sucrose/sucrose prune -db /var/lib/sucrose/sucrose.db -devicestatus-days 90 -deleted-days 90
+ExecStart=/opt/sucrose/sucrose prune -db /var/lib/sucrose/sucrose.db -devicestatus-days 30 -deleted-days 90
 
 NoNewPrivileges=true
 ProtectSystem=strict

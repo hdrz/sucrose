@@ -115,7 +115,7 @@ server (sucrose.example.org), with the files in `deploy/`: `Caddyfile`, `sucrose
 | Command | Effect |
 |---|---|
 | `sucrose backup -db FILE -dir FOLDER [-keep 14]` | a checked copy of the database, also while the server runs; the newest 14 are kept; folder and files readable by their owner only |
-| `sucrose prune -db FILE [-devicestatus-days 90] [-deleted-days 90] [-days 0]` | removes device status and deleted documents after 90 days; `-days N` also removes entries and treatments older than N days; profiles, food and settings are kept; one log entry per run |
+| `sucrose prune -db FILE [-devicestatus-days 30] [-deleted-days 90] [-days 0]` | removes device status after 30 days and deleted documents after 90 days; `-days N` also removes entries and treatments older than N days; profiles, food and settings are kept; one log entry per run |
 
 Copy the backups off the server yourself (sucrose makes no outgoing connections).
 Restoring: stop the server, copy a backup over the database, start it

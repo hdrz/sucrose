@@ -1,10 +1,14 @@
 package main_test
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
+
+	"sucrose/internal/store"
 )
 
 func TestBackupKeepsTheNewest(t *testing.T) {
@@ -59,5 +63,25 @@ func TestPruneCommand(t *testing.T) {
 	}
 	if code, _, stderr := runWithInput(t, "", "prune", "-db", db, "-days", "-5"); code != 2 || !strings.Contains(stderr, "0 or more") {
 		t.Errorf("negative days: exit %d, %q", code, stderr)
+	}
+}
+
+func TestPruneKeepsThirtyDaysOfDeviceStatusByDefault(t *testing.T) {
+	db := tempDB(t)
+	st, err := store.Open(db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, daysAgo := range []int{29, 31, 60} {
+		date := time.Now().AddDate(0, 0, -daysAgo).UnixMilli()
+		doc := map[string]any{"identifier": fmt.Sprintf("ds-%d", i), "date": float64(date), "app": "test"}
+		if _, err := st.CreateDoc("devicestatus", doc, "phone", func(map[string]any) error { return nil }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	st.Close()
+	code, stdout, stderr := runWithInput(t, "", "prune", "-db", db)
+	if code != 0 || !strings.Contains(stdout, "removed 2 device status") {
+		t.Errorf("prune without options: exit %d, %q %q; want the two older than 30 days removed", code, stdout, stderr)
 	}
 }

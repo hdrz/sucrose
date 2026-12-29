@@ -47,7 +47,7 @@ const usage = `usage: sucrose COMMAND
   sucrose set-secret -db FILE              (v1 secret for xDrip+, read from stdin; at least 12 characters)
   sucrose clear-secret -db FILE
   sucrose backup -db FILE -dir FOLDER [-keep 14]   (a checked copy while serving)
-  sucrose prune -db FILE [-devicestatus-days 90] [-deleted-days 90] [-days 0]`
+  sucrose prune -db FILE [-devicestatus-days 30] [-deleted-days 90] [-days 0]`
 
 func main() {
 	os.Exit(run(os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
