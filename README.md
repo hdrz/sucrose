@@ -15,6 +15,14 @@ go test ./...
 CGO_ENABLED=0 go build ./cmd/sucrose
 ```
 
+## Commands
+
+`./sucrose` alone lists every command; `./sucrose COMMAND -h` explains one and its
+options (for example `./sucrose backup -h`). Every command needs `-db FILE`. Only
+`serve` creates the database; the others refuse a path that does not exist, so a
+typo cannot make a second, empty database. The sections below show the commands in
+use.
+
 ## Run (development)
 
 ```
