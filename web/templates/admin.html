@@ -22,6 +22,10 @@
 </div>
 
 <main class="wrap" id="view-ranges">
+  <div class="head">
+    <div><h2>Glucose units</h2><p class="note">For every page, in this browser.</p></div>
+    <div class="seg" id="units" role="group" aria-label="Glucose units"><button data-v="mgdl">mg/dL</button><button data-v="mmol">mmol/L</button></div>
+  </div>
   <form method="post" action="/admin" id="rangeForm" class="form">
     <p class="note">These limits colour every graph and decide what counts as in range.</p>
     <!-- The server writes its error or "Saved." into this paragraph. -->

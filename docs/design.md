@@ -357,6 +357,8 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   stay.
 - One menu for all pages: `web/templates/nav.html`, included by `home.html` and
   `admin.html` (2026-12-29; the two design files had kept a copy each).
+- Glucose unit (2026-12-29): chosen on the Admin page (Ranges section), kept per
+  browser for every page; the main page picks it up when shown again.
 - Views: **Timeline** (called Now until 2026-12-29; current glucose, trend, status; a pannable graph with carbs, bolus,
   SMB; 3 h – 7 d with date stepping; window figures; a list of carbs and insulin),
   **Days** (each day small on one scale, 12 at a time ending on a chosen day; a

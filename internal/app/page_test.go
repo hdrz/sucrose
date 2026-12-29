@@ -466,3 +466,14 @@ func TestOneMenuOnEveryPage(t *testing.T) {
 		t.Error("on the admin page, Admin is not marked as the current tab")
 	}
 }
+
+func TestUnitSwitchIsOnTheAdminPage(t *testing.T) {
+	h, _ := newPage(t)
+	if strings.Contains(get(h, "/").Body.String(), `id="units"`) {
+		t.Error("the main page still has the unit switch")
+	}
+	admin := get(h, "/admin").Body.String()
+	if !strings.Contains(admin, `id="units"`) || !strings.Contains(admin, `data-v="mmol"`) {
+		t.Error("the admin page has no unit switch")
+	}
+}

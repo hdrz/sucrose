@@ -625,7 +625,11 @@ function route() {
 }
 const redraw = () => { if (view === "now") { drawNow(); drawWindow() } else if (view === "days") drawDays(); else drawStats() };
 const choose = (id, fn) => $(id).addEventListener("click", e => { const v = e.target.dataset.v; if (v) fn(v) });
-choose("units", v => { units = v; store.set("units", v); press("units", v); redraw() });
+// The unit is chosen on the Admin page. Coming back to this page (the back button
+// restores it as it was) or a change in another tab: use the unit chosen there.
+const syncUnits = () => { const u = oneOf(["mgdl", "mmol"], store.get("units"), "mgdl"); if (u !== units) { units = u; redraw() } };
+addEventListener("pageshow", syncUnits);
+addEventListener("storage", e => { if (e.key === "units") syncUnits() });
 choose("hours", v => { const end = win.to; hours = +v; store.set("hours", v); if (!live) win = { from: end - hours * 3600, to: end }; loadChart() });
 choose("period", v => { period = +v; store.set("period", v); showStats() });
 choose("agpMode", v => { mode = v; drawAgp() });
@@ -646,5 +650,5 @@ const tick = () => { if (view !== "now" || document.hidden) return; loadNow(); l
 setInterval(tick, 30000); document.addEventListener("visibilitychange", tick); // fresh as soon as the phone is unlocked
 
 $("sampleNote").hidden = !window.SAMPLE;
-press("units", units); readColors(); loadRanges().then(route);
+readColors(); loadRanges().then(route);
 })();

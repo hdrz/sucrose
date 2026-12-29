@@ -11,7 +11,12 @@ const API = window.SAMPLE || {
 /* ---------- helpers (the same few as in sucrose.js) ---------- */
 const $ = id => document.getElementById(id);
 const store = k => { try { return localStorage.getItem(k) } catch { return null } };
-const mmol = store("units") === "mmol", MMOL = 18.0182, unitName = mmol ? "mmol/L" : "mg/dL";
+const save = (k, v) => { try { localStorage.setItem(k, v) } catch {} };
+// The glucose unit, kept in this browser for every page (the main page reads it too).
+const MMOL = 18.0182;
+let mmol, unitName;
+const setUnit = v => { mmol = v === "mmol"; unitName = mmol ? "mmol/L" : "mg/dL" };
+setUnit(store("units"));
 const gl = v => mmol ? (v / MMOL).toFixed(1) : String(Math.round(v));
 const trim = (v, n = 2) => String(+(+v).toFixed(n));
 const h12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
@@ -46,12 +51,15 @@ function check() { // each limit must be above the one before; also redraws the 
   const edges = [a, v[0], v[1], v[3], v[4], b];
   $("scale").replaceChildren(...["very-low", "low", "target", "high", "very-high"].map((c, i) => el("i", { className: c, css: { flex: edges[i + 1] - edges[i] } })), el("b", { css: { left: (v[2] - a) / (b - a) * 100 + "%" } }));
 }
-async function showRanges() {
+function labelRanges() { // the form in the chosen unit
   field("unit").value = mmol ? "mmol" : "mgdl";
   for (const l of form.querySelectorAll("label")) {
     const f = l.querySelector("input"); f.step = mmol ? .1 : 1; f.min = gl(20); f.max = gl(500);
     l.querySelector(".unit").textContent = unitName; l.querySelector("small").textContent = `default ${gl(DEFAULTS[f.name])}`;
   }
+}
+async function showRanges() {
+  labelRanges();
   // Fields the server already filled in (after an error, say) are kept.
   if (ORDER.some(k => field(k).value)) return check();
   try { fill({ ...DEFAULTS, ...await API.ranges() }) }
@@ -236,6 +244,13 @@ function route() {
   if (view === "profile") showProfile(); else if (view === "log") loadLog(true);
 }
 choose("tabs", v => location.hash = v);
+choose("units", v => { // values already typed are converted, not lost
+  const mg = ORDER.map(k => field(k).valueAsNumber * (mmol ? MMOL : 1));
+  setUnit(v); save("units", v); press("units", v); labelRanges();
+  ORDER.forEach((k, i) => { if (Number.isFinite(mg[i])) field(k).value = gl(mg[i]) });
+  check();
+  if (view === "log") loadLog(true); else redraw();
+});
 choose("which", v => { which = v; drawProfile() });
 choose("kind", v => { kind = v; loadLog(true) });
 $("older").addEventListener("click", () => loadLog(false));
@@ -246,5 +261,5 @@ let lastW = innerWidth, timer;
 addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
 
 $("sampleNote").hidden = !window.SAMPLE;
-showRanges(); route();
+press("units", mmol ? "mmol" : "mgdl"); showRanges(); route();
 })();
