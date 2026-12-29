@@ -355,9 +355,10 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   that hands its pure functions to the Node tests; statistics from Go (below). Later
   design rounds are merged three ways (base: the previous design) so these changes
   stay.
-- Views: **Now** (current glucose, trend, status; a pannable graph with carbs, bolus,
+- Views: **Timeline** (called Now until 2026-12-29; current glucose, trend, status; a pannable graph with carbs, bolus,
   SMB; 3 h – 7 d with date stepping; window figures; a list of carbs and insulin),
-  **Days** (each day small on one scale), **Statistics** (7/14/30/90 days: figures,
+  **Days** (each day small on one scale, 12 at a time ending on a chosen day; a
+  Today button), **Statistics** (7/14/30/90 days: figures,
   time in ranges with consensus goals, a typical day as percentile bands, all days
   or compared with the period before, by time of day, by weekday, each day's
   ranges, insulin and carbs). This covers most of the PR 11 statistics report.
@@ -372,8 +373,17 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   it has readings on 70 % of its days); **events**: at least 15 minutes beyond a limit,
   ending once 15 minutes back (or at a gap over 30 minutes), with count, average
   length and the 4-hour block most start in. "All days" draws raw readings from
-  `/data`. The Now and Days views keep their small figures in the browser
+  `/data`. The Timeline and Days views keep their small figures in the browser
   (sucrose.js, tested with Node). 90 days on demo.db: 165 ms, 40 KB.
+- **Date chooser** (maintainer, 2026-12-29): one month calendar of our own, on the
+  Timeline and Days views (the browser's date input cannot gray single days). Weeks
+  start on Sunday. A day can be chosen when anything is stored for it (a reading, a
+  treatment or a device status, so days with the sensor off can be looked at); days
+  with nothing, and days to come, are gray. `GET /days?tz=Area/City` gives every
+  local date with data: the store returns the distinct quarter hours with data (every
+  zone's offset is whole quarter hours, so a quarter never spans two local days),
+  Go turns them into dates. A year: about 70 ms, 5 KB, fetched each time the
+  calendar opens. Days view addresses: `#days`, `#days/YYYY-MM-DD`.
 - Not yet: basal insulin (profile schedule + temp basals, time zones): a later PR;
   insulin totals are bolus + SMB. Live push to the page (SSE) is dropped: the page
   refreshes every 30 s at about 2 ms per request.
