@@ -6,6 +6,19 @@ One static Go binary and one SQLite file. Design: [docs/design.md](docs/design.m
 
 Status: early development.
 
+## Screenshots
+
+Made-up demo data.
+
+<p>
+  <img src="docs/screenshots/timeline-phone.png" width="200" alt="Timeline on a phone: current glucose, loop status, the last 8 hours and the forecast curves">
+  <img src="docs/screenshots/timeline-phone-dark.png" width="200" alt="The same Timeline in dark mode">
+  <img src="docs/screenshots/days-phone.png" width="200" alt="Days: each day's glucose on the same scale, with time in range">
+  <img src="docs/screenshots/admin-ranges-phone.png" width="200" alt="Admin: glucose units and ranges">
+</p>
+
+[<img src="docs/screenshots/statistics-desktop.png" width="420" alt="Statistics on a desktop: 30 days of figures, time in ranges, events, a typical day, and each day">](docs/screenshots/statistics-desktop.png)
+
 ## Build
 
 Needs Go 1.26 or newer.
