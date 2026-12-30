@@ -495,6 +495,30 @@ Background: `docs/alarms.md`. Decisions:
 - An Announcement treatment is also sent as `announcement` on `/alarm`.
 - The Timeline shows a banner while an alarm is active (no sound).
 
+## Basal (maintainer, 2026-12-30)
+
+- Worked out on the server, `internal/basal` (no HTTP, no SQL), minute by minute as
+  Nightscout: the running profile's basal schedule in its time zone (a Profile Switch's
+  `profileJson`, else the stored profile of its name; the default profile before any
+  switch), with the switch's percentage and time shift. A temp basal replaces it
+  (`absolute`, else `percent` of the scheduled rate; none without either or without a
+  length, as AAPS; a newer one ends the one before; `PUMP_SUSPEND` and
+  `EMULATED_PUMP_SUSPEND` are 0). An extended bolus (Combo Bolus) adds its rate, unless it
+  is emulated by a temp basal (AAPS uploads that too). OpenAPS Offline with
+  `DISCONNECTED_PUMP` or `SUSPENDED_BY_PUMP` (older: reason `DISCONNECT_PUMP`) is 0; a
+  suspended loop is not (the pump runs the profile).
+- Before any profile: only temp basals count, and nothing is drawn where the rate is
+  not known.
+- `/data` sends `basal` segments `[from, to, rate, scheduled (-1 unknown), temp]` up to
+  now; `/status` the rate now; the Statistics report each day's basal and the basal per
+  day over the days with readings, as bolus and SMB.
+- Page: a pale blue area in the bolus strip, the same height as the boluses, behind the
+  bars, with the scheduled rate dashed; the info line shows the basal now, or at the
+  picked time (no new status figure: the phone's status line is full). Totals: a Basal
+  window figure, the Days line, and Statistics' insulin per day as the TDD with the
+  basal's share; each day's insulin bar has a basal part. Rates with 2 decimals, totals
+  with 1.
+
 ## License (maintainer, 2026-12-29)
 
 AGPL-3.0-or-later, as Nightscout and AndroidAPS ("version 3 of the License, or (at

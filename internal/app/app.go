@@ -36,6 +36,7 @@ type Data interface {
 	SetForecastSettings(f store.ForecastSettings, who string) error
 	DatabaseSize() (int64, error)
 	Units() (string, error)
+	BasalEvents(from, to int64) ([][]byte, error)
 	AlarmSettings() (store.AlarmSettings, error)
 	SetAlarmSettings(a store.AlarmSettings, who string) error
 	SetUnits(u, who string) error

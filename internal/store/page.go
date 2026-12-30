@@ -258,6 +258,31 @@ func (s *Store) Treatments(from, to int64) ([]Treatment, error) {
 	return out, rows.Err()
 }
 
+// basalLookback is how long before a time span BasalEvents looks: a temp basal
+// or extended bolus that started a day before may still be running.
+const basalLookback = 24 * 60 * 60 * 1000
+
+// BasalEvents returns the valid Temp Basal, Combo Bolus and OpenAPS Offline
+// treatments with from - 1 day <= date <= to, oldest first (internal/basal).
+func (s *Store) BasalEvents(from, to int64) ([][]byte, error) {
+	rows, err := s.db.Query(`SELECT doc FROM docs INDEXED BY docs_date
+		WHERE collection = 'treatments' AND is_valid = 1 AND date >= ? AND date <= ?
+		AND event_type IN ('Temp Basal', 'Combo Bolus', 'OpenAPS Offline') ORDER BY date`, from-basalLookback, to)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out [][]byte
+	for rows.Next() {
+		var doc string
+		if err := rows.Scan(&doc); err != nil {
+			return nil, err
+		}
+		out = append(out, []byte(doc))
+	}
+	return out, rows.Err()
+}
+
 // LatestDeviceStatus returns the newest valid devicestatus document, or nil
 // when there is none.
 func (s *Store) LatestDeviceStatus() ([]byte, error) {

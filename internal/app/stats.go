@@ -46,5 +46,10 @@ func (p *pages) statsAnswer(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, r, stats.BuildReport(readings, treatments, ranges, loc, today, days))
+	segs, err := p.basalOf(before.UnixMilli(), today.UnixMilli())
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	writeJSON(w, r, stats.BuildReport(readings, treatments, segs, ranges, loc, today, days))
 }

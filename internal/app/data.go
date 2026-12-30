@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"sucrose/internal/alarm"
+	"sucrose/internal/basal"
 	"sucrose/internal/store"
 )
 
@@ -25,10 +26,37 @@ const maxSpan = 400 * 24 * time.Hour
 type point [2]float64
 
 type rangeData struct {
-	Glucose []point `json:"glucose"` // mg/dL
-	Carbs   []point `json:"carbs"`   // g
-	Bolus   []point `json:"bolus"`   // U, without SMBs
-	SMB     []point `json:"smb"`     // U
+	Glucose []point        `json:"glucose"` // mg/dL
+	Carbs   []point        `json:"carbs"`   // g
+	Bolus   []point        `json:"bolus"`   // U, without SMBs
+	SMB     []point        `json:"smb"`     // U
+	Basal   []basalSegment `json:"basal"`   // up to now
+}
+
+// basalSegment is [from s, to s, rate U/h, scheduled U/h (-1: no profile known),
+// temp 1 when a temp basal, extended bolus or disconnect sets the rate, else 0].
+type basalSegment [5]float64
+
+// basalOf builds the basal of [from, to) epoch ms, cut at now: what ran, not
+// what is planned.
+func (p *pages) basalOf(from, to int64) ([]basal.Segment, error) {
+	to = min(to, p.Now().UnixMilli())
+	if to <= from {
+		return nil, nil
+	}
+	prof, err := p.Data.LatestProfile()
+	if err != nil {
+		return nil, err
+	}
+	switches, err := p.Data.ProfileSwitches()
+	if err != nil {
+		return nil, err
+	}
+	events, err := p.Data.BasalEvents(from, to)
+	if err != nil {
+		return nil, err
+	}
+	return basal.Build(basal.Sources{Profile: prof, Switches: switches, Events: events}, from, to), nil
 }
 
 func seconds(ms int64) float64 { return float64(ms) / 1000 }
@@ -55,7 +83,22 @@ func (p *pages) data(w http.ResponseWriter, r *http.Request) {
 	last := to - 1 // the store's ranges include both ends; to is excluded here
 
 	// Empty lists, not null, when there is nothing: the page can loop over them.
-	d := rangeData{Glucose: []point{}, Carbs: []point{}, Bolus: []point{}, SMB: []point{}}
+	d := rangeData{Glucose: []point{}, Carbs: []point{}, Bolus: []point{}, SMB: []point{}, Basal: []basalSegment{}}
+	segs, err := p.basalOf(from, to)
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	for _, s := range segs {
+		if s.Scheduled < 0 && !s.Temp {
+			continue // no profile and no temp basal: the basal is not known, so not drawn
+		}
+		temp := 0.0
+		if s.Temp {
+			temp = 1
+		}
+		d.Basal = append(d.Basal, basalSegment{seconds(s.From), seconds(s.To), round2(s.Rate), round2(s.Scheduled), temp})
+	}
 	readings, err := p.Data.Glucose(from, last)
 	if err != nil {
 		internalError(w, err)
@@ -98,7 +141,18 @@ type status struct {
 	Curves   store.ForecastSettings `json:"curves"`             // which curves to draw, and their colors (Admin page)
 
 	Alarms []alarmState `json:"alarms,omitempty"` // the alarms in force, as the phones get them
+	Basal  *basalNow    `json:"basal,omitempty"`  // the basal running now; nil when none is known
 }
+
+// basalNow is the basal running now.
+type basalNow struct {
+	Rate      float64 `json:"rate"`      // U/h
+	Scheduled float64 `json:"scheduled"` // U/h from the profile; -1 when none is known
+	Temp      bool    `json:"temp"`
+}
+
+// round2 keeps two decimals, as the page shows them (and smaller JSON).
+func round2(v float64) float64 { return math.Round(v*100) / 100 }
 
 // alarmState is an alarm in force, for the Timeline's banner.
 type alarmState struct {
@@ -135,6 +189,13 @@ func (p *pages) statusAnswer(w http.ResponseWriter, r *http.Request) {
 		s.Forecast = forecastOf(doc, p.Now())
 	}
 	s.Alarms = p.alarmsOf()
+	now := p.Now().UnixMilli()
+	if segs, err := p.basalOf(now-60000, now+1); err == nil && len(segs) > 0 { // only shown: an error leaves it out
+		b := segs[len(segs)-1]
+		if b.Scheduled >= 0 || b.Temp {
+			s.Basal = &basalNow{round2(b.Rate), round2(b.Scheduled), b.Temp}
+		}
+	}
 	if s.Curves, err = p.Data.ForecastSettings(); err != nil {
 		internalError(w, err)
 		return

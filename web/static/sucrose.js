@@ -14,8 +14,9 @@ const API = window.SAMPLE || {
   profile: () => getJSON("/profile"), // the same answer the Admin page uses; only active and switches are read here
   days: () => getJSON(`/days?tz=${encodeURIComponent(zone())}`), // { days: ["2026-03-01", ...] }: the local dates with data
 };
-const NONE = { glucose: [], carbs: [], bolus: [], smb: [] };
-const loadRange = async (from, to) => { const d = await API.range(from, to), out = {}; for (const k in NONE) out[k] = (d[k] || []).map(p => [+p[0], +p[1]]); return out };
+// basal: segments [from, to, rate U/h, scheduled U/h (-1 unknown), temp 0|1]; the others [time, value].
+const NONE = { glucose: [], carbs: [], bolus: [], smb: [], basal: [] };
+const loadRange = async (from, to) => { const d = await API.range(from, to), out = {}; for (const k in NONE) out[k] = (d[k] || []).map(p => k === "basal" ? p.map(Number) : [+p[0], +p[1]]); return out };
 
 /* ---------- settings ---------- */
 const STALE = 10, LOOP_LATE = 15, RESERVOIR_LOW = 20, BATTERY_LOW = 20; // minutes, minutes, units, percent
@@ -61,7 +62,12 @@ const monthGrid = (y, m, stateOf) => {
 // gap) or "off" (before the first stored day, or to come: can't be chosen).
 // has: the Set of dates with data, null when unknown (then every past day is "data").
 const dayState = (d, has, first, today) => d > today ? "off" : !has ? "data" : has.has(iso(d)) ? "data" : first && d >= first ? "empty" : "off";
-const within = (d, a, b) => { const o = {}; for (const k in NONE) o[k] = d[k].filter(p => p[0] >= a && p[0] < b); return o };
+// within cuts d to [a, b): points inside it, and basal segments cut at its edges.
+const within = (d, a, b) => { const o = {}; for (const k in NONE) o[k] = k === "basal" ? d[k].filter(s => s[1] > a && s[0] < b).map(s => [Math.max(s[0], a), Math.min(s[1], b), s[2], s[3], s[4]]) : d[k].filter(p => p[0] >= a && p[0] < b); return o };
+// basalUnits: the insulin of basal segments, U.
+const basalUnits = segs => segs.reduce((u, s) => u + s[2] * (s[1] - s[0]) / 3600, 0);
+// basalText: "Basal 0.85 U/h", "Basal 1.20 U/h temp".
+const basalText = (rate, temp) => `Basal ${rate.toFixed(2)} U/h${temp ? " temp" : ""}`;
 const nearest = (list, t, reach) => { let best = null; for (const p of list) if (Math.abs(p[0] - t) <= reach && (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t))) best = p; return best };
 
 // Text only, so nothing from the server is read as HTML. Sizes go through .style (CSSOM), which the CSP allows.
@@ -71,6 +77,8 @@ const el = (tag, props = {}, ...kids) => {
   e.append(...kids.filter(k => k != null && k !== false));
   return e;
 };
+// tdd: the insulin per day of a period: bolus, SMB and basal.
+const tdd = st => st.bolusPerDay + st.smbPerDay + (st.basalPerDay || 0);
 const fig = (label, value, unit, sub, key) => el("div", {}, el("dt", {}, key && el("i", { className: "key " + key }), label), el("dd", {}, value, unit && el("small", {}, unit)), sub && el("dd", { className: "sub" }, sub));
 const press = (id, v) => { for (const b of $(id).children) b.setAttribute("aria-pressed", b.dataset.v === String(v)) };
 
@@ -119,7 +127,7 @@ const forecastAt = (c, t) => { const i = Math.round((t - c.at) / 300); return i 
 
 // Loaded by the Node tests (web/js_test.mjs), which have no page: hand over the
 // pure functions and stop here.
-if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt, forecastEnd, keepAt }; return }
+if (typeof document === "undefined") { globalThis.sucroseLib = { stats, quantile, level, trendOf, nearest, LIM, monthGrid, dayState, iso, aheadOf, curvesOf, forecastAt, forecastEnd, keepAt, within, basalUnits }; return }
 function tirBar(node, st) {
   node.replaceChildren(...(st ? LEVELS.filter(k => st.share[k]).map(k => el("i", { className: k, css: { flex: st.share[k] }, title: `${NAMES[k]} ${pct(st.share[k])}` })) : [el("i", { className: "none", css: { flex: 1 } })]));
   node.setAttribute("aria-label", st ? LEVELS.map(k => `${NAMES[k]} ${pct(st.share[k])}`).join(", ") : "No readings");
@@ -317,6 +325,19 @@ function paintTreatments(u) {
   const maxB = Math.max(4, ...shown.bolus.map(p => p[1])), maxS = Math.max(.3, ...shown.smb.map(p => p[1])), slim = dense > .1 ? .5 : dense > .05 ? .7 : 1;
   const tall = { smb: v => SMB_H * Math.sqrt(Math.min(1, v / maxS)), bolus: v => SMB_H + 3 + (BOLUS_H - SMB_H - 3) * Math.min(1, v / maxB) };
   ctx.save(); ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.lineJoin = "round";
+  // The basal: a pale area as tall as the bolus strip, the scheduled rate dashed.
+  const maxR = Math.max(.5, ...shown.basal.flatMap(s => [s[2], s[3]])), bh = v => BOLUS_H * Math.min(1, v / maxR) * r;
+  ctx.save(); ctx.beginPath(); ctx.rect(b.left, b.top, b.width, b.height); ctx.clip();
+  ctx.fillStyle = C.insulin; ctx.globalAlpha = .18;
+  for (const [a, z, rate] of data.basal) if (rate > 0) { const x0 = x(a), x1 = x(z); ctx.fillRect(x0, base - bh(rate), x1 - x0, bh(rate)) }
+  ctx.globalAlpha = .75; ctx.strokeStyle = C.insulin; ctx.lineWidth = 1.25 * r; ctx.setLineDash([4 * r, 3 * r]); ctx.beginPath();
+  let end = null;
+  for (const [a, z, , sched] of data.basal) {
+    if (sched < 0) { end = null; continue }
+    const x0 = x(a), x1 = x(z), y = base - bh(sched);
+    end === a ? ctx.lineTo(x0, y) : ctx.moveTo(x0, y); ctx.lineTo(x1, y); end = z;
+  }
+  ctx.stroke(); ctx.restore();
   ctx.fillStyle = C.insulin;
   for (const [key, w] of [["smb", 3], ["bolus", 5.5]]) for (const [t, v] of data[key]) {
     const px = x(t), bw = Math.max(1.25, w * slim) * r, h = tall[key](v) * r;
@@ -401,7 +422,8 @@ function winLabel() {
 function drawReadout(u) {
   const out = $("readout");
   if (failed) return out.replaceChildren(failed);
-  if (!u || panning || !(u.cursor.left >= 0)) return out.replaceChildren(winLabel(), !shown.glucose.length ? el("span", {}, "No glucose readings") : "");
+  // Nothing picked: the window, and the basal running now.
+  if (!u || panning || !(u.cursor.left >= 0)) return out.replaceChildren(winLabel(), !shown.glucose.length ? el("span", {}, "No glucose readings") : "", status.basal ? el("span", {}, basalText(status.basal.rate, status.basal.temp)) : "");
   const t = u.posToVal(u.cursor.left, "x");
   if (t > nowSec()) { // over the forecast
     const vals = curves().map(c => [c, forecastAt(c, t)]).filter(p => p[1] != null);
@@ -409,6 +431,8 @@ function drawReadout(u) {
   }
   const g = nearest(data.glucose, t, 480), reach = Math.max(300, (win.to - win.from) / u.over.clientWidth * 7);
   const parts = LANES.map(L => { const near = data[L.key].filter(p => Math.abs(p[0] - t) <= reach); return near.length ? `${L.name} ${L.fmt(sum(near))} ${L.unit}` + (near.length > 1 ? ` (${near.length})` : "") : null }).filter(Boolean);
+  const seg = data.basal.find(s => s[0] <= t && t < s[1]);
+  if (seg) parts.push(basalText(seg[2], seg[4])); // the basal at the picked time
   const when = g ? g[0] : t;
   out.replaceChildren(g ? `${gl(g[1])} ${unitName()}` : "No reading", el("span", {}, (hours > 24 ? dateText(new Date(when * 1000), { weekday: "short" }) + " " : "") + clock(when)), ...parts.map(p => el("span", {}, p)), switchAt(t) ? el("span", {}, switchName(switchAt(t))) : "");
 }
@@ -474,7 +498,7 @@ function drawWindow() {
   $("winTitle").textContent = winLabel();
   $("winFigs").replaceChildren(
     fig("In range", st ? pct(st.share.target) : "–"), fig("Average", st ? gl(st.mean) : "–", unitName()), fig("Variation", st ? pct(st.cv) : "–", "CV"),
-    fig("Carbs", r0(sum(shown.carbs)), "g", null, "carbs"), fig("Bolus", u1(sum(shown.bolus)), "U", null, "bolus"), fig("SMB", u1(sum(shown.smb)), "U", null, "smb"));
+    fig("Carbs", r0(sum(shown.carbs)), "g", null, "carbs"), fig("Bolus", u1(sum(shown.bolus)), "U", null, "bolus"), fig("SMB", u1(sum(shown.smb)), "U", null, "smb"), fig("Basal", u1(basalUnits(shown.basal)), "U", null, "basal"));
   tirBar($("winTir"), st);
   $("chart").setAttribute("aria-label", `${winLabel()}. ` + (st ? `Glucose from ${gl(st.lo[1])} to ${gl(st.hi[1])} ${unitName()}. Use the arrow keys to read values.` : "No glucose readings."));
   drawChart(); if ($("log").open) drawLog();
@@ -510,7 +534,7 @@ function drawDays() {
   const top = Math.max(300, ...days.map(d => d.glucose.reduce((m, p) => Math.max(m, p[1]), 0) + 10));
   const slots = days.map(d => { const st = stats(d.glucose), plot = el("div"); return [d, plot, el("a", { className: "day", href: "#" + iso(d.date) },
     el("header", {}, el("b", {}, dateText(d.date, { weekday: "short", month: "short", day: "numeric" })), el("strong", {}, st ? pct(st.share.target) : "–")),
-    plot, el("p", { className: "sub" }, (st ? `Average ${gl(st.mean)}, ` : "") + `${r0(sum(d.carbs))} g carbs, ${u1(sum(d.bolus))} U bolus, ${u1(sum(d.smb))} U SMB`))] });
+    plot, el("p", { className: "sub" }, (st ? `Average ${gl(st.mean)}, ` : "") + `${r0(sum(d.carbs))} g carbs, ${u1(sum(d.bolus))} U bolus, ${u1(sum(d.smb))} U SMB, ${u1(basalUnits(d.basal))} U basal`))] });
   $("dayGrid").replaceChildren(...slots.map(s => s[2]));
   for (const [d, plot] of slots) { const s = toSeries(d.glucose); if (!s[0].length) { s[0].push(d.from); s[1].push(null) } minis.push(new uPlot({
     width: plot.clientWidth, height: 116, padding: [4, 0, 4, 0], legend: { show: false }, cursor: { show: false },
@@ -622,7 +646,8 @@ function drawStats() {
     fig("Sensor active", pct(st.sensor), "", st.sensor < 70 ? "under 70%, read with care" : vs(st.sensor, old?.sensor, r0, " points")),
     fig("Variation", pct(st.cv), "CV", Math.round(st.cv) <= 36 ? "steady, 36% or less" : "goal is 36% or less"),
     fig("Std. deviation", gl(st.sd), unitName(), vs(st.sd, old?.sd, gl)),
-    fig("Insulin per day", u1(st.bolusPerDay + st.smbPerDay), "U", `${u1(st.bolusPerDay)} bolus, ${u1(st.smbPerDay)} SMB`),
+    // TDD: bolus, SMB and basal, with the basal's share (Nightscout's insulin distribution).
+    fig("Insulin per day", u1(tdd(st)), "U", `${u1(st.bolusPerDay)} bolus, ${u1(st.smbPerDay)} SMB, ${u1(st.basalPerDay)} basal` + (tdd(st) > 0 ? ` (${pct(st.basalPerDay / tdd(st) * 100)})` : "")),
     fig("Carbs per day", r0(st.carbsPerDay), "g", vs(st.carbsPerDay, old?.carbsPerDay, r0, " g")));
 
   tirBar($("statTir"), st);
@@ -649,14 +674,14 @@ function drawStats() {
   $("byWeekday").replaceChildren(...groupRows(r.byWeekday, w => dateText(new Date(2024, 0, 7 + w), { weekday: "long" })));
 
   const all = r.daily.map(d => ({ ...d, date: ymd(d.date) }));
-  const maxI = Math.max(1, ...all.map(d => d.bolus + d.smb)), maxC = Math.max(1, ...all.map(d => d.carbs));
-  const tell = d => { const g = d.summary; return `${dateText(d.date, { weekday: "short", ...short })}: ${g ? pct(g.share.target) + " in range, average " + gl(g.mean) : "no readings"}, ${u1(d.bolus)} U bolus, ${u1(d.smb)} U SMB, ${r0(d.carbs)} g carbs` };
+  const maxI = Math.max(1, ...all.map(d => d.bolus + d.smb + d.basal)), maxC = Math.max(1, ...all.map(d => d.carbs));
+  const tell = d => { const g = d.summary; return `${dateText(d.date, { weekday: "short", ...short })}: ${g ? pct(g.share.target) + " in range, average " + gl(g.mean) : "no readings"}, ${u1(d.bolus)} U bolus, ${u1(d.smb)} U SMB, ${u1(d.basal)} U basal, ${r0(d.carbs)} g carbs` };
   const columns = (id, parts) => $(id).replaceChildren(...all.map(d => { const say = () => $("colPick").textContent = tell(d);
     return el("button", { onclick: () => location.hash = iso(d.date), onpointerenter: say, onfocus: say, "aria-label": tell(d) }, ...parts(d).filter(p => p[1] > 0).map(([k, v]) => el("i", { className: k, css: { height: v + "%" } }))) }));
   columns("cTir", d => d.summary ? [...LEVELS].reverse().map(k => [k, d.summary.share[k]]) : []);
-  columns("cIns", d => [["smb", d.smb / maxI * 100], ["bolus", d.bolus / maxI * 100]]);
+  columns("cIns", d => [["smb", d.smb / maxI * 100], ["bolus", d.bolus / maxI * 100], ["basal", d.basal / maxI * 100]]);
   columns("cCarb", d => [["carbs", d.carbs / maxC * 100]]);
-  $("insKey").replaceChildren(el("i", { className: "key bolus" }), "bolus", el("i", { className: "key smb" }), `SMB, most ${u1(maxI)} U`);
+  $("insKey").replaceChildren(el("i", { className: "key bolus" }), "bolus", el("i", { className: "key smb" }), "SMB", el("i", { className: "key basal" }), `basal, most ${u1(maxI)} U`);
   $("carbKey").textContent = `most ${r0(maxC)} g`; $("colPick").textContent = "";
   $("colDates").replaceChildren(el("span", {}, dateText(first, short)), el("span", {}, dateText(last, short)));
   drawAgp();

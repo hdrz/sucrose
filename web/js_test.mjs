@@ -126,3 +126,12 @@ test("a range change keeps the picked time at its place, moved left only past th
   assert.deepEqual(plain(w), { from: 76 * h, to: 100 * h });
   assert.ok(w.from <= 99 * h && 99 * h <= w.to);
 });
+
+test("basal segments are cut at a day's edges and add up to units", () => {
+  const h = 3600, d = { glucose: [], carbs: [], bolus: [], smb: [],
+    basal: [[0, 2 * h, 1, 1, 0], [2 * h, 3 * h, 2, 1, 1], [3 * h, 30 * h, 0.5, 0.5, 0]] };
+  const day = lib.within(d, h, 25 * h); // 01:00 to 01:00 the next day
+  assert.deepEqual(plain(day.basal), [[h, 2 * h, 1, 1, 0], [2 * h, 3 * h, 2, 1, 1], [3 * h, 25 * h, 0.5, 0.5, 0]]);
+  assert.equal(lib.basalUnits(day.basal), 1 + 2 + 22 * 0.5);
+  assert.equal(lib.basalUnits([]), 0);
+});

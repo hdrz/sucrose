@@ -36,6 +36,7 @@ type fakeData struct {
 	unitsBy    string
 	alarms     *store.AlarmSettings // nil reads as the default
 	alarmsBy   string
+	basal      [][]byte // Temp Basal and the like, any time
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -89,6 +90,7 @@ func (f *fakeData) SetAlarmSettings(a store.AlarmSettings, who string) error {
 	f.alarms, f.alarmsBy = &a, who
 	return nil
 }
+func (f *fakeData) BasalEvents(from, to int64) ([][]byte, error) { return f.basal, nil }
 func (f *fakeData) SetUnits(u, who string) error {
 	f.units, f.unitsBy = u, who
 	return nil
@@ -193,7 +195,7 @@ func TestData(t *testing.T) {
 	}
 	// pairs of [Unix seconds, value]; SMBs apart from boluses
 	want := `{"glucose":[[` + secs(10*time.Minute) + `,117],[` + secs(5*time.Minute) + `,121]],` +
-		`"carbs":[[` + secs(2*time.Hour) + `,45]],"bolus":[[` + secs(2*time.Hour) + `,4.5]],"smb":[[` + secs(time.Hour) + `,0.25]]}`
+		`"carbs":[[` + secs(2*time.Hour) + `,45]],"bolus":[[` + secs(2*time.Hour) + `,4.5]],"smb":[[` + secs(time.Hour) + `,0.25]],"basal":[]}` // no profile: no basal known
 	if got := strings.TrimSpace(w.Body.String()); got != want {
 		t.Errorf("/data\n got %s\nwant %s", got, want)
 	}
@@ -767,5 +769,30 @@ func TestSavingSettingsTellsTheAlarms(t *testing.T) {
 	postTo(h, "/admin/units", url.Values{"unit": {"bad"}}) // refused: nothing to tell
 	if told != 3 {
 		t.Errorf("told %d times, want 3", told)
+	}
+}
+
+// The basal: /data sends it as segments [from, to, rate, scheduled, temp] up to
+// now, /status the rate now.
+func TestBasalOnTheTimeline(t *testing.T) {
+	h, data := newPage(t)
+	data.profile = []byte(`{"defaultProfile":"luli","store":{"luli":{"timezone":"UTC","basal":[{"time":"00:00","value":0.8}]}}}`)
+	data.basal = [][]byte{[]byte(`{"date":` + strconv.FormatInt(ms(30*time.Minute), 10) + `,"eventType":"Temp Basal","absolute":1.5,"duration":60}`)}
+	from, to := pageNow.Add(-2*time.Hour).Unix(), pageNow.Add(time.Hour).Unix()
+	var d struct {
+		Basal [][5]float64 `json:"basal"`
+	}
+	if err := json.Unmarshal(get(h, fmt.Sprintf("/data?from=%d&to=%d", from, to)).Body.Bytes(), &d); err != nil {
+		t.Fatal(err)
+	}
+	want := [][5]float64{
+		{float64(from), float64(pageNow.Add(-30 * time.Minute).Unix()), 0.8, 0.8, 0},
+		{float64(pageNow.Add(-30 * time.Minute).Unix()), float64(pageNow.Unix()), 1.5, 0.8, 1}, // up to now, not the hour after
+	}
+	if fmt.Sprint(d.Basal) != fmt.Sprint(want) {
+		t.Errorf("basal %v, want %v", d.Basal, want)
+	}
+	if got := get(h, "/status").Body.String(); !strings.Contains(got, `"basal":{"rate":1.5,"scheduled":0.8,"temp":true}`) {
+		t.Errorf("status: %s", got)
 	}
 }
