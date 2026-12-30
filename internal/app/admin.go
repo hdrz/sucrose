@@ -61,6 +61,10 @@ func alarmRows(a store.AlarmSettings, r store.Ranges, units string) []alarmView 
 		{"urgentHigh", "Urgent high", "above very high (" + glucoseText(r.VeryHigh, units) + ")", a.UrgentHigh},
 		{"staleWarn", "No data", "no new reading for 15 minutes", a.StaleWarn},
 		{"staleUrgent", "No data, urgent", "no new reading for 30 minutes", a.StaleUrgent},
+		{"loop", "Loop", "no loop run for 30 minutes (urgent after 60)", a.Loop},
+		{"reservoir", "Reservoir", "below 10 U (urgent below 5)", a.Reservoir},
+		{"pumpBattery", "Pump battery", "below 30% (urgent below 20%)", a.PumpBattery},
+		{"phoneBattery", "Phone battery", "below 30% (urgent below 20%), not while charging", a.PhoneBattery},
 	}
 }
 
@@ -151,17 +155,26 @@ func (p *pages) saveForecast(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin?saved=forecast#forecast", http.StatusSeeOther)
 }
 
+// alarmsChanged tells the phones' alarms that a setting they use was saved.
+func (p *pages) alarmsChanged() {
+	if p.AlarmsChanged != nil {
+		p.AlarmsChanged()
+	}
+}
+
 // saveAlarms takes the alarms form: a checkbox per alarm, sent only when ticked.
 func (p *pages) saveAlarms(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 4096)
 	r.ParseForm()
 	on := func(key string) bool { return r.PostForm.Get(key) == "on" }
 	a := store.AlarmSettings{UrgentLow: on("urgentLow"), Low: on("low"), High: on("high"),
-		UrgentHigh: on("urgentHigh"), StaleWarn: on("staleWarn"), StaleUrgent: on("staleUrgent")}
+		UrgentHigh: on("urgentHigh"), StaleWarn: on("staleWarn"), StaleUrgent: on("staleUrgent"),
+		Loop: on("loop"), Reservoir: on("reservoir"), PumpBattery: on("pumpBattery"), PhoneBattery: on("phoneBattery")}
 	if err := p.Data.SetAlarmSettings(a, p.User(r)); err != nil {
 		internalError(w, err)
 		return
 	}
+	p.alarmsChanged()
 	http.Redirect(w, r, "/admin?saved=alarms#alarms", http.StatusSeeOther)
 }
 
@@ -179,6 +192,7 @@ func (p *pages) saveUnits(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	p.alarmsChanged()
 	http.Redirect(w, r, "/admin#ranges", http.StatusSeeOther)
 }
 
@@ -201,6 +215,7 @@ func (p *pages) saveAdmin(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 		return
 	}
+	p.alarmsChanged()
 	// Post/Redirect/Get: reloading the page does not send the form again.
 	http.Redirect(w, r, "/admin?saved=1#ranges", http.StatusSeeOther)
 }

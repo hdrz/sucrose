@@ -461,7 +461,16 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
 
 Background: `docs/alarms.md`. Decisions:
 - First version: the `/alarm` Socket.IO namespace, glucose alarms, a "no data" alarm,
-  snooze and automatic clear. Loop, pump, age and predicted-glucose alarms later.
+  snooze and automatic clear.
+- Second (2026-12-30), from the newest device status, Nightscout's defaults, each its own
+  group and switch: loop (no loop run, the newer of suggested and enacted, for 30 min →
+  warning, 60 → urgent; also when the device status itself is old), reservoir (< 10 U
+  warning, < 5 U urgent), pump battery and phone battery (< 30 % warning, < 20 % urgent;
+  the phone's not while charging). Reservoir and batteries only from a device status at
+  most 15 minutes old. Not planned for now: site, sensor and insulin age (AAPS shows them),
+  a predicted-glucose alarm (AAPS's forecast is better), snooze from the web page.
+- Saving the ranges, the unit or the switches applies to the alarms at once
+  (`app.Config.AlarmsChanged` → `push.Hub.RefreshAlarms`).
 - Glucose alarms use the Admin ranges: below very low → urgent, below low → warning,
   above high → warning, above very high → urgent. Saving the ranges asks first, as they
   now set the alarms on the follower phones. While a condition lasts and is not snoozed,
@@ -477,8 +486,7 @@ Background: `docs/alarms.md`. Decisions:
   and COB from a device status at most 15 minutes old.
 - Code: `internal/alarm` (Check, Tracker, Load; no HTTP, no SQL), `internal/push/alarms.go`
   (the namespace), `config.alarms` and `config.units` in the store, the Admin card,
-  `alarms` in `/status` for the Timeline banner. A change of ranges or switches takes
-  effect with the next reading.
+  `alarms` in `/status` for the Timeline banner.
 - Snooze: `ack(level, group, ms)` with the length the phone sends; it silences that alarm
   for every client and sends them `clear_alarm`. Kept in memory only (a restart forgets
   it, as Nightscout). Any token that may read and has subscribed may snooze. Each snooze

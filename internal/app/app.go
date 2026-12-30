@@ -65,6 +65,10 @@ type Config struct {
 	// AlarmSnoozed tells whether a phone snoozed the alarm of level in group
 	// (the hub's alarm tracker); nil: never.
 	AlarmSnoozed func(level int, group string) bool
+
+	// AlarmsChanged is called after the ranges, the unit or the alarm switches
+	// are saved, so the phones' alarms use them at once; nil: nothing to tell.
+	AlarmsChanged func()
 }
 
 // templates is parsed once, when the program starts. template.Must stops the

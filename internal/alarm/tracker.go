@@ -88,7 +88,7 @@ func (t *Tracker) Active(now time.Time) []Event {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	var out []Event
-	for _, g := range []string{GroupGlucose, GroupStale} {
+	for _, g := range groups {
 		if n, ok := t.active[g]; ok && !t.snoozedLocked(n, now) {
 			out = append(out, alarmEvent(n))
 		}
@@ -108,7 +108,7 @@ func (t *Tracker) evaluateLocked(now time.Time) []Event {
 		current[n.Group] = n
 	}
 	var out []Event
-	for _, g := range []string{GroupGlucose, GroupStale} { // a fixed order, so the events come in one
+	for _, g := range groups { // a fixed order, so the events come in one
 		prev, had := t.active[g]
 		n, has := current[g]
 		switch {

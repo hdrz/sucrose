@@ -153,7 +153,8 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		StorageVersion: sqliteVersion,
 	}))
 	mux.Handle("/", app.New(app.Config{User: user, Known: known, Data: st, Guard: throttle,
-		AlarmSnoozed: func(level int, group string) bool { return alarms.Snoozed(level, group, time.Now()) }}))
+		AlarmSnoozed:  func(level int, group string) bool { return alarms.Snoozed(level, group, time.Now()) },
+		AlarmsChanged: hub.RefreshAlarms}))
 	// Only Caddy can reach the Unix socket, so only there are its headers with
 	// the client's address and scheme believed.
 	trustForwarded := strings.HasPrefix(*addr, "unix:")

@@ -700,7 +700,7 @@ func TestUnitsOnTheAdminPage(t *testing.T) {
 func TestAlarmSettingsOnTheAdminPage(t *testing.T) {
 	h, data := newPage(t)
 	body := get(h, "/admin").Body.String()
-	for _, k := range []string{"urgentLow", "low", "high", "urgentHigh", "staleWarn", "staleUrgent"} {
+	for _, k := range []string{"urgentLow", "low", "high", "urgentHigh", "staleWarn", "staleUrgent", "loop", "reservoir", "pumpBattery", "phoneBattery"} {
 		if !strings.Contains(body, `name="`+k+`" checked`) {
 			t.Errorf("admin page: %s is not ticked", k)
 		}
@@ -717,14 +717,14 @@ func TestAlarmSettingsOnTheAdminPage(t *testing.T) {
 		t.Error("admin page has no alarms form")
 	}
 	form := url.Values{}
-	for _, k := range []string{"urgentLow", "low", "urgentHigh", "staleUrgent"} {
+	for _, k := range []string{"urgentLow", "low", "urgentHigh", "staleUrgent", "reservoir"} {
 		form.Set(k, "on")
 	}
 	w := postTo(h, "/admin/alarms", form)
 	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=alarms#alarms" {
 		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
 	}
-	want := store.AlarmSettings{UrgentLow: true, Low: true, UrgentHigh: true, StaleUrgent: true}
+	want := store.AlarmSettings{UrgentLow: true, Low: true, UrgentHigh: true, StaleUrgent: true, Reservoir: true}
 	if data.alarms == nil || *data.alarms != want || data.alarmsBy != "alice" {
 		t.Errorf("saved %+v by %q", data.alarms, data.alarmsBy)
 	}
@@ -752,5 +752,20 @@ func TestStatusAlarms(t *testing.T) {
 		AlarmSnoozed: func(level int, group string) bool { return level == 2 && group == "default" }})
 	if got := get(snoozed, "/status").Body.String(); !strings.Contains(got, `"snoozed":true`) {
 		t.Errorf("snoozed: %s", got)
+	}
+}
+
+// Saving the ranges, the unit or the alarm switches tells the alarms at once.
+func TestSavingSettingsTellsTheAlarms(t *testing.T) {
+	data := &fakeData{ranges: store.DefaultRanges}
+	told := 0
+	h := app.New(app.Config{User: fixedUser("alice"), Now: func() time.Time { return pageNow }, Data: data,
+		AlarmsChanged: func() { told++ }})
+	postTo(h, "/admin/alarms", url.Values{"low": {"on"}})
+	postTo(h, "/admin/units", url.Values{"unit": {"mmol"}})
+	postAdmin(h, url.Values{"unit": {"mgdl"}, "veryLow": {"55"}, "low": {"70"}, "target": {"100"}, "high": {"180"}, "veryHigh": {"250"}})
+	postTo(h, "/admin/units", url.Values{"unit": {"bad"}}) // refused: nothing to tell
+	if told != 3 {
+		t.Errorf("told %d times, want 3", told)
 	}
 }
