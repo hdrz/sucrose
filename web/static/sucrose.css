@@ -29,7 +29,7 @@ button { touch-action: manipulation }
 /* data colours, as classes because the CSP allows no style attributes */
 .very-low { background: var(--very-low) } .low { background: var(--low) } .target { background: var(--target) }
 .high { background: var(--high) } .very-high { background: var(--very-high) } .none { background: var(--field) }
-.carbs { background: var(--carbs) } .bolus { background: var(--insulin) } .smb { background: var(--insulin); opacity: .5 }
+.carbs { background: var(--carbs) } .bolus { background: var(--insulin) } .smb { background: var(--insulin); opacity: .5 } .basal { background: var(--insulin); opacity: .22 }
 
 /* header and navigation */
 .top { display: flex; align-items: center; justify-content: space-between; gap: 24px; padding-block: 8px }
