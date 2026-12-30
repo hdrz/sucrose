@@ -180,6 +180,38 @@ func delta(mgdl float64, units string) string {
 	return fmt.Sprintf("%+.0f", math.Round(mgdl))
 }
 
+// Source is where Load reads from; *store.Store has these methods (and so has
+// the web pages' Data). An interface, so this package needs no SQL.
+type Source interface {
+	LatestGlucose(n int) ([]store.Reading, error)
+	LatestDeviceStatus() ([]byte, error)
+	Ranges() (store.Ranges, error)
+	AlarmSettings() (store.AlarmSettings, error)
+	Units() (string, error)
+}
+
+// Load reads what the alarms look at: the two newest readings, IOB and COB
+// from a device status at most 15 minutes old at now, the ranges, the alarm
+// switches and the unit.
+func Load(src Source, now time.Time) (Input, error) {
+	var in Input
+	var err error
+	if in.Readings, err = src.LatestGlucose(2); err != nil {
+		return in, err
+	}
+	if doc, err := src.LatestDeviceStatus(); err == nil && doc != nil {
+		in.IOB, in.COB = LoopFigures(doc, now)
+	}
+	if in.Ranges, err = src.Ranges(); err != nil {
+		return in, err
+	}
+	if in.Settings, err = src.AlarmSettings(); err != nil {
+		return in, err
+	}
+	in.Units, err = src.Units()
+	return in, err
+}
+
 // LoopFigures reads IOB and COB out of an AAPS device status; both are nil when
 // it is older than 15 minutes at now (or they are missing).
 func LoopFigures(doc []byte, now time.Time) (iob, cob *float64) {

@@ -238,7 +238,14 @@ async function loadNow() {
   ]);
   drawNow();
 }
+// The alarms in force (from /status), as the phones get them; no sound.
+function drawAlarms() {
+  const list = (status && status.alarms) || [];
+  $("alarms").hidden = !list.length;
+  $("alarms").replaceChildren(...list.map(a => el("p", { className: (a.level === 2 ? "urgent" : "warn") + (a.snoozed ? " snoozed" : "") }, a.title, a.snoozed ? el("small", {}, "snoozed on a phone") : "")));
+}
 function drawNow() {
+  drawAlarms();
   const last = recent[recent.length - 1], box = $("sg");
   if (!last) { box.className = "sg empty"; $("sgValue").textContent = "–"; $("arrow").replaceChildren(); $("sgNote").replaceChildren("No reading", el("span", {}, "in the last hour")) }
   else {

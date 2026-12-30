@@ -75,6 +75,13 @@ func (t *Tracker) Ack(level int, group string, d time.Duration, now time.Time) [
 	return []Event{clearEvent(group, "Snoozed")}
 }
 
+// Snoozed tells whether the alarm of level in group is snoozed at now.
+func (t *Tracker) Snoozed(level int, group string, now time.Time) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.snoozedLocked(Notice{Level: level, Group: group}, now)
+}
+
 // Active returns the alarms in force and not snoozed, for a client that has
 // just subscribed.
 func (t *Tracker) Active(now time.Time) []Event {

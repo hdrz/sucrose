@@ -736,3 +736,21 @@ func TestAlarmSettingsOnTheAdminPage(t *testing.T) {
 		t.Errorf("cross-site post: %d, want 403", w.Code)
 	}
 }
+
+// /status carries the alarms in force, as the phones get them, and whether a
+// phone snoozed them: the Timeline shows them as a banner.
+func TestStatusAlarms(t *testing.T) {
+	h, data := newPage(t)
+	if got := get(h, "/status").Body.String(); strings.Contains(got, `"alarms"`) {
+		t.Errorf("in range: %s", got)
+	}
+	data.readings = append(data.readings, store.Reading{Date: ms(time.Minute), SGV: 50, Direction: "SingleDown"})
+	if got := get(h, "/status").Body.String(); !strings.Contains(got, `"alarms":[{"level":2,"title":"Urgent LOW 50 mg/dL","snoozed":false}]`) {
+		t.Errorf("low: %s", got)
+	}
+	snoozed := app.New(app.Config{User: fixedUser("alice"), Now: func() time.Time { return pageNow }, Data: data,
+		AlarmSnoozed: func(level int, group string) bool { return level == 2 && group == "default" }})
+	if got := get(snoozed, "/status").Body.String(); !strings.Contains(got, `"snoozed":true`) {
+		t.Errorf("snoozed: %s", got)
+	}
+}

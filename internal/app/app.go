@@ -61,6 +61,10 @@ type Config struct {
 
 	// Now returns the current time. nil means time.Now; tests inject a fixed time.
 	Now func() time.Time
+
+	// AlarmSnoozed tells whether a phone snoozed the alarm of level in group
+	// (the hub's alarm tracker); nil: never.
+	AlarmSnoozed func(level int, group string) bool
 }
 
 // templates is parsed once, when the program starts. template.Must stops the
