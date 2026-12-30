@@ -292,3 +292,31 @@ func TestLogSnooze(t *testing.T) {
 		t.Errorf("audit: %+v", rows)
 	}
 }
+
+// BasalEvents gives the temp basals, extended boluses and running-mode events
+// of a time span, and those up to a day before it (one may still be running).
+func TestBasalEvents(t *testing.T) {
+	st, _ := openTemp(t)
+	const day = 86400000
+	seed(t, st, "treatments",
+		`{"identifier":"old","date":1000,"eventType":"Temp Basal","absolute":1,"duration":30}`,
+		`{"identifier":"before","date":`+strconv.Itoa(2*day-3600000)+`,"eventType":"Temp Basal","absolute":1,"duration":120}`,
+		`{"identifier":"temp","date":`+strconv.Itoa(2*day+1000)+`,"eventType":"Temp Basal","absolute":2,"duration":30}`,
+		`{"identifier":"combo","date":`+strconv.Itoa(2*day+2000)+`,"eventType":"Combo Bolus","enteredinsulin":2,"duration":60}`,
+		`{"identifier":"off","date":`+strconv.Itoa(2*day+3000)+`,"eventType":"OpenAPS Offline","mode":"DISCONNECTED_PUMP","duration":30}`,
+		`{"identifier":"meal","date":`+strconv.Itoa(2*day+4000)+`,"eventType":"Meal Bolus","insulin":3}`,
+		`{"identifier":"gone","date":`+strconv.Itoa(2*day+5000)+`,"eventType":"Temp Basal","absolute":3,"duration":30,"isValid":false}`,
+		`{"identifier":"later","date":`+strconv.Itoa(4*day)+`,"eventType":"Temp Basal","absolute":1,"duration":30}`,
+	)
+	docs, err := st.BasalEvents(2*day, 3*day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, d := range docs {
+		ids = append(ids, strings.SplitN(strings.SplitN(string(d), `"identifier":"`, 2)[1], `"`, 2)[0])
+	}
+	if got := strings.Join(ids, " "); got != "before temp combo off" {
+		t.Errorf("events: %s", got)
+	}
+}

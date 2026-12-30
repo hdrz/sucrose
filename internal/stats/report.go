@@ -5,6 +5,7 @@ package stats
 import (
 	"time"
 
+	"sucrose/internal/basal"
 	"sucrose/internal/store"
 )
 
@@ -15,6 +16,7 @@ type Period struct {
 	DaysWithData int     `json:"daysWithData"` // days with at least one reading
 	BolusPerDay  float64 `json:"bolusPerDay"`  // U, over the days with data
 	SMBPerDay    float64 `json:"smbPerDay"`
+	BasalPerDay  float64 `json:"basalPerDay"` // U, over the days with data, as bolus and SMB
 	CarbsPerDay  float64 `json:"carbsPerDay"` // g
 }
 
@@ -32,6 +34,7 @@ type Day struct {
 	*Summary `json:"summary"` // nil without readings
 	Bolus    float64          `json:"bolus"`
 	SMB      float64          `json:"smb"`
+	Basal    float64          `json:"basal"` // U
 	Carbs    float64          `json:"carbs"`
 }
 
@@ -56,9 +59,10 @@ type Report struct {
 var percentiles = []float64{0.05, 0.25, 0.5, 0.75, 0.95}
 
 // BuildReport makes the report for the days whole days before today (local
-// midnight in loc), compared with the same number of days before that. g and
-// treatments may cover more; they are cut to the two periods.
-func BuildReport(g []store.Reading, treatments []store.Treatment, r store.Ranges, loc *time.Location, today time.Time, days int) Report {
+// midnight in loc), compared with the same number of days before that. g,
+// treatments and the basal segments may cover more; they are cut to the two
+// periods.
+func BuildReport(g []store.Reading, treatments []store.Treatment, segs []basal.Segment, r store.Ranges, loc *time.Location, today time.Time, days int) Report {
 	first := today.AddDate(0, 0, -days)
 	before := first.AddDate(0, 0, -days)
 	in := func(ms int64, from, to time.Time) bool { return ms >= from.UnixMilli() && ms < to.UnixMilli() }
@@ -79,8 +83,8 @@ func BuildReport(g []store.Reading, treatments []store.Treatment, r store.Ranges
 		Profile: Profile(now, loc, percentiles),
 		Events:  FindEvents(now, r, loc),
 	}
-	rep.Now = period(now, treatments, r, first, today, days, date)
-	rep.Was = period(was, treatments, r, before, first, days, date)
+	rep.Now = period(now, treatments, segs, r, first, today, days, date)
+	rep.Was = period(was, treatments, segs, r, before, first, days, date)
 	rep.OK = rep.Was != nil && float64(rep.Was.DaysWithData) >= 0.7*float64(days)
 	if rep.OK {
 		rep.ProfileWas = Profile(was, loc, []float64{0.5})[0]
@@ -112,7 +116,8 @@ func BuildReport(g []store.Reading, treatments []store.Treatment, r store.Ranges
 				dg = append(dg, rd)
 			}
 		}
-		day := Day{Date: from.Format("2006-01-02"), From: float64(from.Unix()), N: len(dg), Summary: Summarize(dg, r)}
+		day := Day{Date: from.Format("2006-01-02"), From: float64(from.Unix()), N: len(dg), Summary: Summarize(dg, r),
+			Basal: basal.Total(segs, from.UnixMilli(), to.UnixMilli())}
 		for _, t := range treatments {
 			if !in(t.Date, from, to) {
 				continue
@@ -131,7 +136,7 @@ func BuildReport(g []store.Reading, treatments []store.Treatment, r store.Ranges
 
 // period summarizes the readings g of [from, to), days long, with the
 // treatments in it per day with data; nil without readings.
-func period(g []store.Reading, treatments []store.Treatment, r store.Ranges, from, to time.Time, days int,
+func period(g []store.Reading, treatments []store.Treatment, segs []basal.Segment, r store.Ranges, from, to time.Time, days int,
 	date func(int64) string) *Period {
 
 	s := Summarize(g, r)
@@ -155,7 +160,14 @@ func period(g []store.Reading, treatments []store.Treatment, r store.Ranges, fro
 			bolus += t.Insulin
 		}
 	}
+	// Basal of the days with readings only, so the per-day figures share their days.
+	var basalU float64
+	for d := from; d.Before(to); d = d.AddDate(0, 0, 1) {
+		if dates[d.Format("2006-01-02")] {
+			basalU += basal.Total(segs, d.UnixMilli(), d.AddDate(0, 0, 1).UnixMilli())
+		}
+	}
 	n := float64(p.DaysWithData)
-	p.BolusPerDay, p.SMBPerDay, p.CarbsPerDay = bolus/n, smb/n, carbs/n
+	p.BolusPerDay, p.SMBPerDay, p.BasalPerDay, p.CarbsPerDay = bolus/n, smb/n, basalU/n, carbs/n
 	return p
 }

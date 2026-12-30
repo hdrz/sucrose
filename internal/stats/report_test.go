@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"sucrose/internal/basal"
 	"sucrose/internal/stats"
 	"sucrose/internal/store"
 )
@@ -46,7 +47,7 @@ func TestReport(t *testing.T) {
 		{Date: before.Add(8 * time.Hour).UnixMilli(), Carbs: 70}, // the period before
 		{Date: today.Add(8 * time.Hour).UnixMilli(), Carbs: 999}, // today: left out
 	}
-	r := stats.BuildReport(g, tr, store.DefaultRanges, loc, today, 7)
+	r := stats.BuildReport(g, tr, nil, store.DefaultRanges, loc, today, 7)
 
 	if r.Days != 7 || r.First != "2026-12-21" || r.Last != "2026-12-27" {
 		t.Errorf("period %d %s–%s", r.Days, r.First, r.Last)
@@ -106,7 +107,7 @@ func TestReport(t *testing.T) {
 
 func TestReportWithoutReadings(t *testing.T) {
 	today := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
-	r := stats.BuildReport(nil, nil, store.DefaultRanges, time.UTC, today, 14)
+	r := stats.BuildReport(nil, nil, nil, store.DefaultRanges, time.UTC, today, 14)
 	if r.Now != nil || r.Was != nil || r.OK || len(r.Daily) != 14 || r.ProfileWas != nil {
 		t.Errorf("empty report %+v", r)
 	}
@@ -120,7 +121,26 @@ func TestReportComparesOnlyWithEnoughEarlierDays(t *testing.T) {
 		g = append(g, day(first.AddDate(0, 0, d), 120)...)
 	}
 	g = append(day(first.AddDate(0, 0, -1), 100), g...) // only 1 of 10 earlier days
-	if r := stats.BuildReport(g, nil, store.DefaultRanges, time.UTC, today, 10); r.OK || r.ProfileWas != nil {
+	if r := stats.BuildReport(g, nil, nil, store.DefaultRanges, time.UTC, today, 10); r.OK || r.ProfileWas != nil {
 		t.Errorf("compared with 1 of 10 days: ok %v", r.OK)
+	}
+}
+
+// Basal: each day's units, and per day over the days with readings only, as
+// bolus and SMB (a day without readings still has basal, but is not counted).
+func TestReportBasal(t *testing.T) {
+	today := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	first := today.AddDate(0, 0, -7)
+	var g []store.Reading
+	for d := 0; d < 6; d++ { // the 7th day has no readings
+		g = append(g, day(first.AddDate(0, 0, d), 120)...)
+	}
+	segs := []basal.Segment{{From: first.AddDate(0, 0, -7).UnixMilli(), To: today.UnixMilli(), Rate: 1}} // 1 U/h throughout
+	r := stats.BuildReport(g, nil, segs, store.DefaultRanges, time.UTC, today, 7)
+	if r.Now == nil || !near(r.Now.BasalPerDay, 24) {
+		t.Fatalf("basal per day: %+v", r.Now)
+	}
+	if len(r.Daily) != 7 || !near(r.Daily[0].Basal, 24) || !near(r.Daily[6].Basal, 24) {
+		t.Errorf("daily basal: %+v", r.Daily)
 	}
 }
