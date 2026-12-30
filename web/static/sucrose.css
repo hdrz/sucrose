@@ -197,7 +197,12 @@ a.btn { color: var(--fg); text-decoration: none }
 .curves { max-width: 560px; padding-top: clamp(32px, 5vw, 52px) }
 .curves label { display: grid; grid-template-columns: 28px minmax(0, 1fr) 56px; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--grid); cursor: pointer }
 .curves label:first-of-type { border-top: 0 }
-.curves input[type=checkbox] { width: 22px; height: 22px; margin: 0; accent-color: var(--fg) }
+/* Drawn here rather than by the browser: iOS Safari tinted the native box with the
+   text colour and drew its tick light too, white on off-white in the dark theme. */
+.curves input[type=checkbox] { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; margin: 0; display: grid; place-content: center; border: 2px solid var(--mute); border-radius: 6px; background: var(--bg); cursor: pointer }
+.curves input[type=checkbox]:checked { background: var(--fg); border-color: var(--fg) }
+.curves input[type=checkbox]:checked::after { content: ""; width: 6px; height: 11px; border: solid var(--bg); border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg) }
+.curves input[type=checkbox]:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px }
 .curves input[type=color] { width: 56px; height: 40px; padding: 2px; border: 1px solid var(--mute); border-radius: 10px; background: var(--bg); cursor: pointer }
 .curves small { color: var(--mute); font-size: 14px }
 .curves .step { margin: 18px 0 }
