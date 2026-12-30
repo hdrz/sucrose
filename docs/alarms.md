@@ -57,6 +57,22 @@ notification (`requestNotify`); `lib/notifications.js` decides what to send:
 even when the child's phone has stopped sending. The master phone raises its own alarms
 locally. xDrip+ as a follower has its own alarms and does not use `/alarm`.
 
+## The follower phone's own alarms (AAPSClient, 4.0.2)
+
+- **Missed readings:** AAPSClient checks this itself every few minutes, with no server help
+  (`LocalAlertUtilsImpl.checkStaleBGAlert`, run by `PeriodicMaintenance`). It sounds when
+  its newest reading is older than a threshold (30 minutes by default). **Off by default**:
+  Alerts → "missed BG readings". It covers the master phone dying or stopping uploads.
+- **Pump unreachable:** master only (`config.APS`).
+- **High and low glucose:** none of its own; it shows only the server's `alarm` and
+  `urgent_alarm`. With sucrose today a follower phone gets **no high or low alarm**.
+- Not checked: whether AAPS Automation (which can alarm on a glucose level) runs on the
+  client build.
+
+So for sucrose the **glucose alarms** are the valuable part, and they can be checked when a
+reading arrives, with no timer. The "no data" alarm matters less, as the follower can raise
+it itself; point 4 below is then a smaller question.
+
 ## What it would mean for sucrose
 
 1. **The `/alarm` namespace** in the push hub (`internal/push`): `subscribe`, the four
