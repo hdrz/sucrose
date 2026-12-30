@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -115,5 +116,45 @@ func TestFollowerSocketGetsTheUpload(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Error("the waiting poll got no answer")
+	}
+}
+
+// The whole path of an alarm: the phone uploads a low reading, the follower's
+// /alarm socket gets it, snoozes it, and the snooze is in the Admin log.
+func TestFollowerGetsAnAlarmAndSnoozesIt(t *testing.T) {
+	db := tempDB(t)
+	phone := addSubject(t, db, "phone", "uploader")
+	parent := addSubject(t, db, "parent", "follower")
+	s := startServe(t, "-db", db, "-addr", "127.0.0.1:0", "-dev-user", "alice")
+	base := "http://" + s.addr
+
+	sock := eioOpen(t, base)
+	sock.send("40/alarm,")
+	sock.waitFor("40/alarm,")
+	sock.send(`42/alarm,0["subscribe",{"accessToken":"` + parent + `"}]`)
+	if ack := sock.waitFor("43/alarm,0"); !strings.Contains(ack, `"success":true`) {
+		t.Fatalf("subscribe: %s", ack)
+	}
+	jwt, _ := requestJWT(t, base, phone)
+	now := time.Now().UnixMilli()
+	if code, body := apiSend(t, "POST", base+"/api/v3/entries", jwt,
+		`{"date":`+strconv.FormatInt(now, 10)+`,"app":"AAPS","device":"test","type":"sgv","sgv":50,"direction":"SingleDown"}`); code != 201 {
+		t.Fatalf("upload: %d %v", code, body)
+	}
+	if event := sock.waitFor("42/alarm,"); !strings.HasPrefix(event, `42/alarm,["urgent_alarm",{"level":2,"title":"Urgent LOW 50 mg/dL"`) {
+		t.Fatalf("alarm: %s", event)
+	}
+	sock.send(`42/alarm,["ack",2,"default",900000]`)
+	if event := sock.waitFor("42/alarm,"); !strings.HasPrefix(event, `42/alarm,["clear_alarm"`) {
+		t.Errorf("after the snooze: %s", event)
+	}
+	resp, err := http.Get(base + "/log?kind=admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if !strings.Contains(string(b), `"action":"alarm.snooze"`) || !strings.Contains(string(b), `"minutes":15`) {
+		t.Errorf("admin log: %s", b)
 	}
 }

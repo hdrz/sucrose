@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
+	"time"
 )
 
 // Ranges are the glucose range limits in mg/dL: below VeryLow is very low,
@@ -80,6 +82,19 @@ func (s *Store) AlarmSettings() (AlarmSettings, error) {
 // SetAlarmSettings stores the alarm setting, audited as config.alarms.
 func (s *Store) SetAlarmSettings(a AlarmSettings, who string) error {
 	return s.setConfig("alarms", a, who)
+}
+
+// LogSnooze writes one Admin log line for an alarm a phone snoozed: who, the
+// alarm's level and group, and for how many minutes. The snooze itself lives
+// in memory (internal/alarm).
+func (s *Store) LogSnooze(who string, level int, group string, d time.Duration) error {
+	b, err := json.Marshal(map[string]any{"level": level, "group": group, "minutes": int(math.Round(d.Minutes()))})
+	if err != nil {
+		return err
+	}
+	return s.inTx(func(tx *sql.Tx) error {
+		return audit(tx, who, "alarm.snooze", "", group, "", string(b))
+	})
 }
 
 // Curve is one forecast curve's setting on the Timeline.

@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"sucrose/internal/alarm"
 	"sucrose/internal/app"
 	"sucrose/internal/auth"
 	"sucrose/internal/guard"
@@ -121,7 +123,19 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	throttle := guard.NewThrottle(nil)
 
 	// The push hub: followers' sockets at /socket.io/, fed by every API write.
-	hub := push.New(push.Config{Subject: st.SubjectByTokenHash, Guard: throttle})
+	hub := push.New(push.Config{
+		Subject: st.SubjectByTokenHash, Guard: throttle,
+		// The alarms (docs/design.md, "Alarms"): one tracker for every phone, fed
+		// from the store after each reading or device status, and at the start.
+		Alarms:     &alarm.Tracker{},
+		AlarmInput: func() (alarm.Input, error) { return alarmInput(st) },
+		Snoozed: func(subject string, level int, group string, d time.Duration) {
+			if err := st.LogSnooze(subject, level, group, d); err != nil {
+				log.Printf("alarm: logging a snooze: %v", err)
+			}
+		},
+	})
+	hub.RefreshAlarms()
 
 	// One handler for everything: /api/… goes to the Nightscout API, /socket.io/
 	// to the push hub, the rest to the web pages. The longest matching pattern wins.
@@ -189,6 +203,27 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	// HTTP server); wait for their handlers before the database is closed.
 	hub.Wait()
 	return 0
+}
+
+// alarmInput loads what the alarms look at: the two newest readings, IOB and
+// COB from a recent device status, the ranges, the alarm switches and the unit.
+func alarmInput(st *store.Store) (alarm.Input, error) {
+	var in alarm.Input
+	var err error
+	if in.Readings, err = st.LatestGlucose(2); err != nil {
+		return in, err
+	}
+	if doc, err := st.LatestDeviceStatus(); err == nil && doc != nil {
+		in.IOB, in.COB = alarm.LoopFigures(doc, time.Now())
+	}
+	if in.Ranges, err = st.Ranges(); err != nil {
+		return in, err
+	}
+	if in.Settings, err = st.AlarmSettings(); err != nil {
+		return in, err
+	}
+	in.Units, err = st.Units()
+	return in, err
 }
 
 // listen opens the listening socket for addr:

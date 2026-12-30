@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sucrose/internal/store"
 )
@@ -266,6 +267,19 @@ func TestAlarmSettingsDefaultThenSetAndAudited(t *testing.T) {
 	}
 	rows := auditRows(t, path)
 	if len(rows) != 1 || rows[0].action != "config.alarms" || rows[0].who != "alice" || !strings.Contains(rows[0].after, `"high":false`) {
+		t.Errorf("audit: %+v", rows)
+	}
+}
+
+// A snooze from a phone writes one Admin log line: who, which alarm, how long.
+func TestLogSnooze(t *testing.T) {
+	st, path := openTemp(t)
+	if err := st.LogSnooze("parent", 2, "default", 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "alarm.snooze" || rows[0].who != "parent" ||
+		rows[0].after != `{"group":"default","level":2,"minutes":30}` {
 		t.Errorf("audit: %+v", rows)
 	}
 }
