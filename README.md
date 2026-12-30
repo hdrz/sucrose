@@ -65,7 +65,7 @@ login instead, add a web user and leave out `-dev-user`:
 ## The web page
 
 `/` shows the Timeline: the current glucose with its trend, a graph of the last
-hours (3 h to 7 days) with carbs and boluses, the loop's forecast curves after "now",
+hours (3 h to 7 days) with carbs, boluses and the basal rate, the loop's forecast curves after "now",
 and the loop's status (IOB, COB, pump, phone). Days shows each day small; Statistics
 the figures of 7 to 90 days. `/admin` sets, the same for every browser: the unit
 (mg/dL or mmol/L), the glucose ranges (very low, low, high, very high, and the target
