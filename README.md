@@ -7,7 +7,7 @@ Design: [docs/design.md](docs/design.md).\
 Developed with the help of Claude code.
 
 Status: early development.\
-API version covered: AAPS 4.0.2, Nightscout 15.0.9 (API v3 3.0.5).
+Versions covered: AAPS 4.0.2, Nightscout 15.0.9 (API v3 3.0.5).
 
 > [!WARNING]
 > This code is meant to be used by someone who understands the risks of using your
