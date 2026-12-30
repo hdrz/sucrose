@@ -3,6 +3,7 @@
 A small, fast Nightscout-compatible server for one person's diabetes data: AAPS
 uploads to it, AAPS and xDrip+ followers read from it, and a web page shows graphs.
 One static Go binary and one SQLite file. Design: [docs/design.md](docs/design.md).
+Developed with the help of Claude code.
 
 Status: early development.
 
