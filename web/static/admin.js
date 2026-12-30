@@ -121,7 +121,7 @@ async function showProfile() {
     const effect = [];
     if (pct !== 100) effect.push(`Basal is ${pct > 100 ? "raised" : "lowered"} to ${pct}%. Carb ratio and ISF are divided by ${trim(pct / 100)}, so each unit is taken to cover ${pct > 100 ? "less" : "more"}.`);
     if (shift) effect.push(`Every schedule runs ${trim(Math.abs(shift))} h ${shift > 0 ? "later" : "earlier"}.`);
-    $("activeEffect").textContent = effect.join(" ") || "Running exactly as written.";
+    $("activeEffect").textContent = effect.join(" ") || "Running at 100%, with no time shift.";
     const now = stored(a.profile); $("edited").hidden = !(a.values && now && pick(a.values) !== pick(now));
   }
   $("which").replaceChildren(...[...(P.running ? [["", "Running now"]] : []), ...names.map(n => [n, n])].map(([v, t]) => { const b = el("button", {}, t); b.dataset.v = v; return b }));
@@ -138,7 +138,6 @@ function drawProfile() {
   const S = { basal: schedule(p.basal, pct, shift), ic: schedule(p.carbratio, 1 / pct, shift), isf: schedule(p.sens, toMg / pct, shift), lo: schedule(p.target_low, toMg, shift), hi: schedule(p.target_high, toMg, shift) };
   const now = minuteNow(p.timezone), ins = insulinOf(p), total = S.basal.reduce((s, [t, v], i) => s + v * ((S.basal[i + 1]?.[0] ?? DAY) - t) / 60, 0);
   press("which", which);
-  $("schedTitle").textContent = run ? "Running now" : `${which}, as written`;
   const fig = (l, v, unit, sub) => el("div", {}, el("dt", {}, l), el("dd", {}, v, unit && el("small", {}, unit)), sub && el("dd", { className: "sub" }, sub));
   const range = (a, b) => a == null ? "–" : gl(a) === gl(b) ? gl(a) : `${gl(a)}–${gl(b)}`, val = (s, f) => s.length ? f(valueAt(s, now)) : "–", over = (list, f) => { // the current value alone would hide that the schedule changes through the day
       const v = list.flatMap(s => s.map(p => p[1])); if (!v.length) return "";
