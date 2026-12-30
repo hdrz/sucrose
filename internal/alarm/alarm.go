@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,18 +25,35 @@ const (
 	Urgent       = 2
 )
 
-// Groups: one alarm at a time in each.
+// Groups: one alarm at a time in each, so a low reservoir does not replace a
+// low glucose.
 const (
-	GroupGlucose = "default"
-	GroupStale   = "Time Ago"
+	GroupGlucose      = "default"
+	GroupStale        = "Time Ago"
+	GroupLoop         = "Loop"
+	GroupReservoir    = "Reservoir"
+	GroupPumpBattery  = "Pump battery"
+	GroupPhoneBattery = "Phone battery"
 )
+
+// groups lists them in the order events are sent.
+var groups = []string{GroupGlucose, GroupStale, GroupLoop, GroupReservoir, GroupPumpBattery, GroupPhoneBattery}
 
 const (
 	mmolFactor = 18.0182          // mg/dL per mmol/L, as Nightscout
 	freshFor   = 10 * time.Minute // an older reading gives no glucose alarm (as Nightscout)
 	staleWarn  = 15 * time.Minute // no reading for this long: a warning
 	staleUrg   = 30 * time.Minute // … and this long: urgent
-	loopFresh  = 15 * time.Minute // IOB and COB from an older device status are left out
+	loopFresh  = 15 * time.Minute // IOB, COB, pump and phone from an older device status are left out
+	loopWarn   = 30 * time.Minute // no loop run for this long: a warning (Nightscout's OPENAPS_WARN)
+	loopUrg    = 60 * time.Minute // … and this long: urgent (OPENAPS_URGENT)
+)
+
+// The pump and phone limits, Nightscout's defaults (PUMP_WARN_RES and the like):
+// below the first a warning, below the second urgent.
+const (
+	reservoirWarn, reservoirUrg = 10, 5  // units
+	batteryWarn, batteryUrg     = 30, 20 // percent, for the pump and the phone
 )
 
 // Plugin names the Nightscout plugin an alarm comes from, as AAPS expects it.
@@ -49,6 +67,9 @@ type Plugin struct {
 var (
 	simpleAlarms    = Plugin{"simplealarms", "Simple Alarms", "notification", true}
 	timeAgo         = Plugin{"timeago", "Time Ago", "notification", true}
+	loopPlugin      = Plugin{"openaps", "OpenAPS", "pill-status", true}
+	pumpPlugin      = Plugin{"pump", "Pump", "pill-status", true}
+	upbatPlugin     = Plugin{"upbat", "Uploader Battery", "pill-status", true}
 	treatmentNotify = Plugin{"treatmentnotify", "Treatment Notifications", "notification", true}
 	directionArrows = map[string]string{"DoubleUp": "⇈", "SingleUp": "↑", "FortyFiveUp": "↗", "Flat": "→", "FortyFiveDown": "↘", "SingleDown": "↓", "DoubleDown": "⇊"}
 	levelWords      = map[int]string{Warn: "Warning", Urgent: "Urgent"}
@@ -70,14 +91,30 @@ type Notice struct {
 // Input is what Check looks at.
 type Input struct {
 	Readings []store.Reading // newest first; the first two are used
-	IOB, COB *float64        // from a device status at most 15 minutes old (LoopFigures)
+	Status   *Status         // the newest device status; nil when there is none
 	Ranges   store.Ranges
 	Settings store.AlarmSettings
 	Units    string // "mgdl" or "mmol"
 }
 
-// Check returns the alarms in force at now: at most one glucose alarm and one
-// no-data alarm.
+// Status is what the alarms read from an AAPS device status.
+type Status struct {
+	Date         time.Time
+	IOB, COB     *float64
+	Loop         *time.Time // the last loop run: the newer of suggested and enacted
+	Reservoir    *float64   // units
+	PumpBattery  *float64   // percent
+	PhoneBattery *float64   // percent
+	Charging     bool       // the phone is charging
+}
+
+// fresh tells whether st is at most 15 minutes old at now: only then do its
+// IOB, COB, pump and phone figures say something about now.
+func (st *Status) fresh(now time.Time) bool {
+	return st != nil && now.Sub(st.Date) <= loopFresh
+}
+
+// Check returns the alarms in force at now: at most one in each group.
 func Check(in Input, now time.Time) []Notice {
 	if len(in.Readings) == 0 {
 		return nil // nothing ever received: nothing to say
@@ -86,7 +123,7 @@ func Check(in Input, now time.Time) []Notice {
 	last := in.Readings[0]
 	age := now.Sub(time.UnixMilli(last.Date))
 	if age < freshFor && last.SGV > 39 {
-		if n, ok := glucoseAlarm(in, last); ok {
+		if n, ok := glucoseAlarm(in, last, now); ok {
 			out = append(out, n)
 		}
 	}
@@ -101,12 +138,63 @@ func Check(in Input, now time.Time) []Notice {
 		out = append(out, Notice{
 			Level:     level,
 			Title:     fmt.Sprintf("%s: no data for %s", levelWords[level], ago),
-			Message:   fmt.Sprintf("Last received: %s ago\n%s", ago, message(in)),
+			Message:   fmt.Sprintf("Last received: %s ago\n%s", ago, message(in, now)),
 			EventName: "timeago", Group: GroupStale, Plugin: &timeAgo,
 			Key: fmt.Sprintf("timeago_%d", level),
 		})
 	}
+	return append(out, deviceAlarms(in, now)...)
+}
+
+// deviceAlarms are the loop, reservoir and battery alarms, from the device status.
+func deviceAlarms(in Input, now time.Time) []Notice {
+	st, set := in.Status, in.Settings
+	if st == nil {
+		return nil
+	}
+	var out []Notice
+	add := func(level int, group, what string, p *Plugin, key string) {
+		out = append(out, Notice{Level: level, Title: levelWords[level] + ": " + what, Message: message(in, now),
+			Group: group, Plugin: p, Key: fmt.Sprintf("%s_%d", key, level)})
+	}
+	// The loop: also when the device status itself is old, as the phone may
+	// have stopped altogether.
+	if st.Loop != nil && set.Loop {
+		if ago := now.Sub(*st.Loop); ago >= loopUrg {
+			add(Urgent, GroupLoop, "loop not running for "+ageText(ago), &loopPlugin, "openaps")
+		} else if ago >= loopWarn {
+			add(Warn, GroupLoop, "loop not running for "+ageText(ago), &loopPlugin, "openaps")
+		}
+	}
+	if !st.fresh(now) {
+		return out // an old status says nothing about the pump and phone now
+	}
+	below := func(v *float64, on bool, warn, urg float64) int {
+		switch {
+		case v == nil || !on:
+			return 0
+		case *v < urg:
+			return Urgent
+		case *v < warn:
+			return Warn
+		}
+		return 0
+	}
+	if l := below(st.Reservoir, set.Reservoir, reservoirWarn, reservoirUrg); l != 0 {
+		add(l, GroupReservoir, "reservoir "+trimNumber(*st.Reservoir)+" U", &pumpPlugin, "pump_reservoir")
+	}
+	if l := below(st.PumpBattery, set.PumpBattery, batteryWarn, batteryUrg); l != 0 {
+		add(l, GroupPumpBattery, fmt.Sprintf("pump battery %.0f%%", *st.PumpBattery), &pumpPlugin, "pump_battery")
+	}
+	if l := below(st.PhoneBattery, set.PhoneBattery && !st.Charging, batteryWarn, batteryUrg); l != 0 {
+		add(l, GroupPhoneBattery, fmt.Sprintf("phone battery %.0f%%", *st.PhoneBattery), &upbatPlugin, "upbat")
+	}
 	return out
+}
+
+// trimNumber writes 9.5 as "9.5" and 4 as "4".
+func trimNumber(v float64) string {
+	return strconv.FormatFloat(math.Round(v*10)/10, 'f', -1, 64)
 }
 
 // ageText writes a time without readings: "16 min", or "19 h 36 min" from an hour on.
@@ -121,7 +209,7 @@ func ageText(d time.Duration) string {
 // glucoseAlarm compares the reading with the ranges, as Nightscout's simple
 // alarms: below very low or above very high is urgent, below low or above
 // high a warning. A switched-off urgent alarm falls back to the warning.
-func glucoseAlarm(in Input, r store.Reading) (Notice, bool) {
+func glucoseAlarm(in Input, r store.Reading, now time.Time) (Notice, bool) {
 	rg, set := in.Ranges, in.Settings
 	level, event := 0, ""
 	switch {
@@ -139,14 +227,14 @@ func glucoseAlarm(in Input, r store.Reading) (Notice, bool) {
 	// AAPS shows only the title, so it carries the value.
 	title := fmt.Sprintf("%s %s %s %s", levelWords[level], strings.ToUpper(event), glucose(r.SGV, in.Units), unitLabel(in.Units))
 	return Notice{
-		Level: level, Title: title, Message: message(in), EventName: event,
+		Level: level, Title: title, Message: message(in, now), EventName: event,
 		Group: GroupGlucose, Plugin: &simpleAlarms, Key: fmt.Sprintf("simplealarms_%d", level),
 	}, true
 }
 
 // message is Nightscout's default alarm text: "BG Now: <value> <delta> <arrow>
 // <unit>", then IOB and COB when known.
-func message(in Input) string {
+func message(in Input, now time.Time) string {
 	r := in.Readings[0]
 	parts := []string{"BG Now:", glucose(r.SGV, in.Units)}
 	if len(in.Readings) > 1 {
@@ -159,11 +247,13 @@ func message(in Input) string {
 		parts = append(parts, a)
 	}
 	lines := []string{strings.Join(append(parts, unitLabel(in.Units)), " ")}
-	if in.IOB != nil {
-		lines = append(lines, fmt.Sprintf("IOB: %.2fU", *in.IOB))
-	}
-	if in.COB != nil {
-		lines = append(lines, fmt.Sprintf("COB: %.0fg", *in.COB))
+	if st := in.Status; st.fresh(now) {
+		if st.IOB != nil {
+			lines = append(lines, fmt.Sprintf("IOB: %.2fU", *st.IOB))
+		}
+		if st.COB != nil {
+			lines = append(lines, fmt.Sprintf("COB: %.0fg", *st.COB))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
@@ -199,9 +289,8 @@ type Source interface {
 	Units() (string, error)
 }
 
-// Load reads what the alarms look at: the two newest readings, IOB and COB
-// from a device status at most 15 minutes old at now, the ranges, the alarm
-// switches and the unit.
+// Load reads what the alarms look at: the two newest readings, the newest
+// device status, the ranges, the alarm switches and the unit.
 func Load(src Source, now time.Time) (Input, error) {
 	var in Input
 	var err error
@@ -209,7 +298,7 @@ func Load(src Source, now time.Time) (Input, error) {
 		return in, err
 	}
 	if doc, err := src.LatestDeviceStatus(); err == nil && doc != nil {
-		in.IOB, in.COB = LoopFigures(doc, now)
+		in.Status = StatusOf(doc)
 	}
 	if in.Ranges, err = src.Ranges(); err != nil {
 		return in, err
@@ -221,31 +310,47 @@ func Load(src Source, now time.Time) (Input, error) {
 	return in, err
 }
 
-// LoopFigures reads IOB and COB out of an AAPS device status; both are nil when
-// it is older than 15 minutes at now (or they are missing).
-func LoopFigures(doc []byte, now time.Time) (iob, cob *float64) {
+// StatusOf reads an AAPS device status; nil when it is not JSON or has no date.
+func StatusOf(doc []byte) *Status {
 	var m struct {
-		Date    float64 `json:"date"`
+		Date            float64  `json:"date"`
+		UploaderBattery *float64 `json:"uploaderBattery"`
+		IsCharging      bool     `json:"isCharging"`
+		Pump            struct {
+			Reservoir *float64 `json:"reservoir"`
+			Battery   struct {
+				Percent *float64 `json:"percent"`
+			} `json:"battery"`
+		} `json:"pump"`
 		OpenAPS struct {
 			IOB struct {
 				IOB *float64 `json:"iob"`
 			} `json:"iob"`
 			Suggested struct {
-				COB *float64 `json:"COB"`
+				COB       *float64 `json:"COB"`
+				Timestamp string   `json:"timestamp"`
 			} `json:"suggested"`
 			Enacted struct {
-				COB *float64 `json:"COB"`
+				COB       *float64 `json:"COB"`
+				Timestamp string   `json:"timestamp"`
 			} `json:"enacted"`
 		} `json:"openaps"`
 	}
-	if json.Unmarshal(doc, &m) != nil || now.Sub(time.UnixMilli(int64(m.Date))) > loopFresh {
-		return nil, nil
+	if json.Unmarshal(doc, &m) != nil || m.Date <= 0 {
+		return nil
 	}
-	cob = m.OpenAPS.Suggested.COB
-	if cob == nil {
-		cob = m.OpenAPS.Enacted.COB
+	o := m.OpenAPS
+	st := &Status{Date: time.UnixMilli(int64(m.Date)), IOB: o.IOB.IOB, COB: o.Suggested.COB,
+		Reservoir: m.Pump.Reservoir, PumpBattery: m.Pump.Battery.Percent, PhoneBattery: m.UploaderBattery, Charging: m.IsCharging}
+	if st.COB == nil {
+		st.COB = o.Enacted.COB
 	}
-	return m.OpenAPS.IOB.IOB, cob
+	for _, ts := range []string{o.Suggested.Timestamp, o.Enacted.Timestamp} {
+		if t, err := time.Parse(time.RFC3339Nano, ts); err == nil && (st.Loop == nil || t.After(*st.Loop)) {
+			st.Loop = &t
+		}
+	}
+	return st
 }
 
 // AnnouncementOf turns an Announcement treatment into the notice Nightscout's

@@ -253,7 +253,8 @@ func TestUnitsDefaultThenSetAndAudited(t *testing.T) {
 func TestAlarmSettingsDefaultThenSetAndAudited(t *testing.T) {
 	st, path := openTemp(t)
 	a, err := st.AlarmSettings()
-	all := store.AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+	all := store.AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true,
+		Loop: true, Reservoir: true, PumpBattery: true, PhoneBattery: true}
 	if err != nil || a != all || a != store.DefaultAlarms {
 		t.Fatalf("default: %+v %v", a, err)
 	}
@@ -265,8 +266,16 @@ func TestAlarmSettingsDefaultThenSetAndAudited(t *testing.T) {
 	if got, _ := st.AlarmSettings(); got != set {
 		t.Errorf("after set: %+v", got)
 	}
+	// A setting saved before an alarm existed keeps that alarm on.
+	if err := st.SetAlarmSettings(store.AlarmSettings{}, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	rawDB(t, path).Exec(`UPDATE config SET value = '{"urgentLow":false}' WHERE name = 'alarms'`)
+	if got, _ := st.AlarmSettings(); got.UrgentLow || !got.Loop || !got.Low {
+		t.Errorf("an older setting: %+v", got)
+	}
 	rows := auditRows(t, path)
-	if len(rows) != 1 || rows[0].action != "config.alarms" || rows[0].who != "alice" || !strings.Contains(rows[0].after, `"high":false`) {
+	if len(rows) != 2 || rows[0].action != "config.alarms" || rows[0].who != "alice" || !strings.Contains(rows[0].after, `"high":false`) {
 		t.Errorf("audit: %+v", rows)
 	}
 }

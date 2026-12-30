@@ -64,7 +64,7 @@ func TestGlucoseLevels(t *testing.T) {
 func TestGlucoseTitleAndMessage(t *testing.T) {
 	iob, cob := 1.234, 24.0
 	in := input(at(1, 52, "SingleDown"), at(6, 56, "Flat"))
-	in.IOB, in.COB = &iob, &cob
+	in.Status = &alarm.Status{Date: now.Add(-2 * time.Minute), IOB: &iob, COB: &cob}
 	n := only(t, alarm.Check(in, now))
 	// AAPS shows only the title, so it carries the value.
 	if n.Title != "Urgent LOW 52 mg/dL" || n.Key != "simplealarms_2" {
@@ -237,15 +237,123 @@ func TestTrackerActive(t *testing.T) {
 	}
 }
 
-func TestLoopFigures(t *testing.T) {
-	doc := []byte(`{"date":` + itoa(now.Add(-5*time.Minute).UnixMilli()) + `,"openaps":{"iob":{"iob":1.5},"suggested":{"COB":12}}}`)
-	iob, cob := alarm.LoopFigures(doc, now)
-	if iob == nil || *iob != 1.5 || cob == nil || *cob != 12 {
-		t.Errorf("fresh: %v %v", iob, cob)
+func TestStatusOf(t *testing.T) {
+	doc := []byte(`{"date":` + itoa(now.Add(-5*time.Minute).UnixMilli()) + `,"uploaderBattery":25,"isCharging":true,
+		"pump":{"reservoir":8.5,"battery":{"percent":40}},
+		"openaps":{"iob":{"iob":1.5},"suggested":{"COB":12,"timestamp":"2026-12-30T11:50:00Z"},"enacted":{"timestamp":"2026-12-30T11:40:00.000Z"}}}`)
+	st := alarm.StatusOf(doc)
+	if st == nil || !st.Date.Equal(now.Add(-5*time.Minute)) || *st.IOB != 1.5 || *st.COB != 12 || *st.Reservoir != 8.5 ||
+		*st.PumpBattery != 40 || *st.PhoneBattery != 25 || !st.Charging {
+		t.Fatalf("status: %+v", st)
 	}
-	old := []byte(`{"date":` + itoa(now.Add(-16*time.Minute).UnixMilli()) + `,"openaps":{"iob":{"iob":1.5}}}`)
-	if iob, cob := alarm.LoopFigures(old, now); iob != nil || cob != nil {
-		t.Errorf("16 min old: %v %v", iob, cob)
+	// The last loop run is the newer of suggested and enacted.
+	if st.Loop == nil || !st.Loop.Equal(time.Date(2026, 12, 30, 11, 50, 0, 0, time.UTC)) {
+		t.Errorf("loop: %v", st.Loop)
+	}
+	if alarm.StatusOf([]byte(`not json`)) != nil || alarm.StatusOf([]byte(`{"openaps":{}}`)) != nil {
+		t.Error("a document without a date is no status")
+	}
+}
+
+// IOB and COB from a device status older than 15 minutes stay out of the text.
+func TestOldStatusLeavesIOBOut(t *testing.T) {
+	iob := 1.5
+	in := input(at(1, 52, ""))
+	in.Status = &alarm.Status{Date: now.Add(-16 * time.Minute), IOB: &iob}
+	if n := only(t, alarm.Check(in, now)); strings.Contains(n.Message, "IOB") {
+		t.Errorf("message: %q", n.Message)
+	}
+}
+
+func f(v float64) *float64 { return &v }
+
+// withStatus is an input with a reading in range now and the device status st.
+func withStatus(st alarm.Status) alarm.Input {
+	in := input(at(1, 120, ""))
+	in.Status = &st
+	return in
+}
+
+// The loop: a warning after 30 minutes without a loop run, urgent after 60.
+func TestLoopAlarm(t *testing.T) {
+	loop := func(ago time.Duration) alarm.Status {
+		l := now.Add(-ago)
+		return alarm.Status{Date: now.Add(-time.Minute), Loop: &l}
+	}
+	if got := alarm.Check(withStatus(loop(29*time.Minute)), now); len(got) != 0 {
+		t.Errorf("29 min: %+v", got)
+	}
+	n := only(t, alarm.Check(withStatus(loop(35*time.Minute)), now))
+	if n.Level != alarm.Warn || n.Group != "Loop" || n.Title != "Warning: loop not running for 35 min" {
+		t.Errorf("35 min: %+v", n)
+	}
+	if n := only(t, alarm.Check(withStatus(loop(65*time.Minute)), now)); n.Level != alarm.Urgent || n.Title != "Urgent: loop not running for 1 h 5 min" {
+		t.Errorf("65 min: %+v", n)
+	}
+	in := withStatus(loop(65 * time.Minute))
+	in.Settings.Loop = false
+	if got := alarm.Check(in, now); len(got) != 0 {
+		t.Errorf("switched off: %+v", got)
+	}
+	// No loop run known (no device status, or one without): nothing to say.
+	if got := alarm.Check(withStatus(alarm.Status{Date: now}), now); len(got) != 0 {
+		t.Errorf("no loop known: %+v", got)
+	}
+}
+
+// Reservoir and batteries, from a device status at most 15 minutes old.
+func TestPumpAndPhoneAlarms(t *testing.T) {
+	cases := []struct {
+		st    alarm.Status
+		group string
+		level int
+		title string
+	}{
+		{alarm.Status{Reservoir: f(9.5)}, "Reservoir", alarm.Warn, "Warning: reservoir 9.5 U"},
+		{alarm.Status{Reservoir: f(4)}, "Reservoir", alarm.Urgent, "Urgent: reservoir 4 U"},
+		{alarm.Status{Reservoir: f(10)}, "", 0, ""},
+		{alarm.Status{PumpBattery: f(29)}, "Pump battery", alarm.Warn, "Warning: pump battery 29%"},
+		{alarm.Status{PumpBattery: f(19)}, "Pump battery", alarm.Urgent, "Urgent: pump battery 19%"},
+		{alarm.Status{PhoneBattery: f(25)}, "Phone battery", alarm.Warn, "Warning: phone battery 25%"},
+		{alarm.Status{PhoneBattery: f(15)}, "Phone battery", alarm.Urgent, "Urgent: phone battery 15%"},
+		{alarm.Status{PhoneBattery: f(15), Charging: true}, "", 0, ""}, // charging: no alarm
+	}
+	for _, c := range cases {
+		c.st.Date = now.Add(-time.Minute)
+		got := alarm.Check(withStatus(c.st), now)
+		if c.level == 0 {
+			if len(got) != 0 {
+				t.Errorf("%+v: %+v", c.st, got)
+			}
+			continue
+		}
+		n := only(t, got)
+		if n.Group != c.group || n.Level != c.level || n.Title != c.title {
+			t.Errorf("%+v: %+v", c.st, n)
+		}
+	}
+	// A device status older than 15 minutes says nothing about the pump now.
+	if got := alarm.Check(withStatus(alarm.Status{Date: now.Add(-16 * time.Minute), Reservoir: f(2)}), now); len(got) != 0 {
+		t.Errorf("old status: %+v", got)
+	}
+	in := withStatus(alarm.Status{Date: now, Reservoir: f(2), PumpBattery: f(5), PhoneBattery: f(5)})
+	in.Settings.Reservoir, in.Settings.PumpBattery, in.Settings.PhoneBattery = false, false, false
+	if got := alarm.Check(in, now); len(got) != 0 {
+		t.Errorf("switched off: %+v", got)
+	}
+}
+
+// Each alarm has its own group: a low reservoir does not replace a low glucose.
+func TestTrackerKeepsGroupsApart(t *testing.T) {
+	var tr alarm.Tracker
+	in := input(at(0, 60, ""))
+	in.Status = &alarm.Status{Date: now, Reservoir: f(4)}
+	if got := names(tr.Update(in, now)); got != "alarm urgent_alarm" {
+		t.Errorf("both: %q", got)
+	}
+	in.Status = &alarm.Status{Date: now, Reservoir: f(50)}
+	if got := names(tr.Update(in, now.Add(time.Minute))); got != "clear_alarm" {
+		t.Errorf("reservoir filled: %q", got)
 	}
 }
 

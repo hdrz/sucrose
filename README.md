@@ -74,8 +74,10 @@ of every change. Every page needs the login.
 ## Alarms
 
 sucrose sends alarms to AAPS phones as Nightscout does, over its `/alarm` socket:
-urgent low, low, high and urgent high (from the ranges), and no data for 15 or 30
-minutes. Each can be switched off on the Admin page. On the phone, switch on
+urgent low, low, high and urgent high (from the ranges), no data for 15 or 30 minutes,
+and from the loop's device status: no loop run for 30 or 60 minutes, reservoir below 10
+or 5 U, pump or phone battery below 30 or 20% (the phone's not while it charges). Each
+can be switched off on the Admin page; a change applies at once. On the phone, switch on
 "notifications from Nightscout alarms" in AAPS's NSClient settings. A snooze on one
 phone silences the alarm on every phone and is written to the Admin log; the Timeline
 shows the alarms in force as a banner. Background: [docs/alarms.md](docs/alarms.md).

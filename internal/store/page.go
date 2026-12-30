@@ -67,10 +67,20 @@ type AlarmSettings struct {
 	UrgentHigh  bool `json:"urgentHigh"`
 	StaleWarn   bool `json:"staleWarn"`
 	StaleUrgent bool `json:"staleUrgent"`
+
+	// From the device status (docs/design.md, "Alarms"): no loop run for 30
+	// or 60 minutes, reservoir below 10 or 5 U, pump or phone battery below
+	// 30 or 20%.
+	Loop         bool `json:"loop"`
+	Reservoir    bool `json:"reservoir"`
+	PumpBattery  bool `json:"pumpBattery"`
+	PhoneBattery bool `json:"phoneBattery"`
 }
 
-// DefaultAlarms: every alarm on, as Nightscout.
-var DefaultAlarms = AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+// DefaultAlarms: every alarm on. A setting saved before an alarm existed keeps
+// that alarm on, as reading it starts from these.
+var DefaultAlarms = AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true,
+	Loop: true, Reservoir: true, PumpBattery: true, PhoneBattery: true}
 
 // AlarmSettings returns the alarm setting, or DefaultAlarms.
 func (s *Store) AlarmSettings() (AlarmSettings, error) {
