@@ -11,7 +11,8 @@ phone), serves them to followers (AAPS in follower mode, xDrip+ in Nightscout-fo
 mode), and shows graphs and trends on a web page.
 - Design: `docs/design.md` (decisions agreed with the maintainer; it wins over anything
   else). Roadmap and progress: `.claude/tasks/` (kept out of the repository, like `private/`, which holds the maintainer's own deploy guide).
-- The API contract sucrose implements: `docs/nightscout-api-v3.md`.
+- The API contract sucrose implements: `docs/nightscout-api-v3.md`. How a follower phone
+  sends commands to the master, and pairing (PIN, QR code): `docs/client-control.md`.
 - A single static Go binary, `sucrose serve`, running as a systemd service **behind
   Caddy** (HTTPS + reverse proxy), with a single **SQLite** file for storage.
   One person's data, a handful of clients. Volume: about 700 documents a day.
@@ -128,7 +129,7 @@ internal/auth/       users, subjects, permissions, JWT, api-secret
 internal/store/      SQLite access, migrations (embedded), transactions, audit
 web/                 templates, CSS, JS (embedded into the binary)
 deploy/              Caddyfile and systemd samples
-docs/                design, API contract, tokens and secrets
+docs/                design, API contract, tokens and secrets, client control
 ```
 Keep `store` free of HTTP concerns, and keep `app`, `nsapi` and `push` free of SQL.
 
