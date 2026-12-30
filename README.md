@@ -64,11 +64,20 @@ login instead, add a web user and leave out `-dev-user`:
 `/` shows the Timeline: the current glucose with its trend, a graph of the last
 hours (3 h to 7 days) with carbs and boluses, the loop's forecast curves after "now",
 and the loop's status (IOB, COB, pump, phone). Days shows each day small; Statistics
-the figures of 7 to 90 days. `/admin` sets the unit (mg/dL or mmol/L, per browser),
-the glucose ranges (very low, low, high, very high, and the target line on the
-graphs) and which forecast curves to draw in which colors (both the same for every
-browser); it shows the AAPS profile in use (read only; change it in AAPS) and the log
+the figures of 7 to 90 days. `/admin` sets, the same for every browser: the unit
+(mg/dL or mmol/L), the glucose ranges (very low, low, high, very high, and the target
+line on the graphs), which forecast curves to draw in which colors, and which alarms
+to send; it shows the AAPS profile in use (read only; change it in AAPS) and the log
 of every change. Every page needs the login.
+
+## Alarms
+
+sucrose sends alarms to AAPS phones as Nightscout does, over its `/alarm` socket:
+urgent low, low, high and urgent high (from the ranges), and no data for 15 or 30
+minutes. Each can be switched off on the Admin page. On the phone, switch on
+"notifications from Nightscout alarms" in AAPS's NSClient settings. A snooze on one
+phone silences the alarm on every phone and is written to the Admin log; the Timeline
+shows the alarms in force as a banner. Background: [docs/alarms.md](docs/alarms.md).
 
 To see the forecast with `demo.db` (its device status is days old, and only a
 forecast from the last 15 minutes is drawn): `source ./starter.sh`, then

@@ -465,14 +465,20 @@ Background: `docs/alarms.md`. Decisions:
 - Glucose alarms use the Admin ranges: below very low → urgent, below low → warning,
   above high → warning, above very high → urgent. Saving the ranges asks first, as they
   now set the alarms on the follower phones. While a condition lasts and is not snoozed,
-  the alarm is sent again with each new reading (as Nightscout).
+  the alarm is sent again at most every 5 minutes (about each new reading), and a
+  `clear_alarm` when it ends or gets better.
 - Each alarm can be switched off on the Admin page; all on by default (as Nightscout).
   Stored as `config.alarms`, audited.
 - "No data": warning after 15 minutes without a reading, urgent after 30. Checked on
   each socket ping (every 25 s), so no extra goroutine.
-- The text is built on the server in the server's unit, as Nightscout: title
-  ("Urgent LOW", "HIGH" …), message "BG Now: <value> <delta> <arrow> <unit>" plus IOB and
-  COB from a device status at most 15 minutes old.
+- The text is built on the server in the server's unit, as Nightscout. AAPS shows only
+  the title, so the title carries the value: "Urgent LOW 52 mg/dL", "Warning: no data for
+  16 min". The message is Nightscout's: "BG Now: <value> <delta> <arrow> <unit>" plus IOB
+  and COB from a device status at most 15 minutes old.
+- Code: `internal/alarm` (Check, Tracker, Load; no HTTP, no SQL), `internal/push/alarms.go`
+  (the namespace), `config.alarms` and `config.units` in the store, the Admin card,
+  `alarms` in `/status` for the Timeline banner. A change of ranges or switches takes
+  effect with the next reading.
 - Snooze: `ack(level, group, ms)` with the length the phone sends; it silences that alarm
   for every client and sends them `clear_alarm`. Kept in memory only (a restart forgets
   it, as Nightscout). Any token that may read and has subscribed may snooze. Each snooze
