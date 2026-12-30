@@ -138,7 +138,6 @@ function drawProfile() {
   const S = { basal: schedule(p.basal, pct, shift), ic: schedule(p.carbratio, 1 / pct, shift), isf: schedule(p.sens, toMg / pct, shift), lo: schedule(p.target_low, toMg, shift), hi: schedule(p.target_high, toMg, shift) };
   const now = minuteNow(p.timezone), ins = insulinOf(p), total = S.basal.reduce((s, [t, v], i) => s + v * ((S.basal[i + 1]?.[0] ?? DAY) - t) / 60, 0);
   press("which", which);
-  $("schedTitle").textContent = run ? "Running now" : `${which} at 100%`; // a stored profile: no percentage, no shift
   const fig = (l, v, unit, sub) => el("div", {}, el("dt", {}, l), el("dd", {}, v, unit && el("small", {}, unit)), sub && el("dd", { className: "sub" }, sub));
   const range = (a, b) => a == null ? "–" : gl(a) === gl(b) ? gl(a) : `${gl(a)}–${gl(b)}`, val = (s, f) => s.length ? f(valueAt(s, now)) : "–", over = (list, f) => { // the current value alone would hide that the schedule changes through the day
       const v = list.flatMap(s => s.map(p => p[1])); if (!v.length) return "";
