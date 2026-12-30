@@ -35,6 +35,8 @@ type Data interface {
 	ForecastSettings() (store.ForecastSettings, error)
 	SetForecastSettings(f store.ForecastSettings, who string) error
 	DatabaseSize() (int64, error)
+	Units() (string, error)
+	SetUnits(u, who string) error
 }
 
 // Config is what the web pages need from the outside world.
@@ -94,6 +96,7 @@ func New(cfg Config) http.Handler {
 	// browser send (it checks the Sec-Fetch-Site and Origin headers).
 	mux.Handle("POST /admin", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveAdmin)))
 	mux.Handle("POST /admin/forecast", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveForecast)))
+	mux.Handle("POST /admin/units", http.NewCrossOriginProtection().Handler(http.HandlerFunc(p.saveUnits)))
 	mux.HandleFunc("GET /settings", func(w http.ResponseWriter, r *http.Request) { // its old address
 		http.Redirect(w, r, "/admin", http.StatusMovedPermanently)
 	})

@@ -72,7 +72,7 @@ func TestThePageShowsTheUpload(t *testing.T) {
 		t.Fatalf("save ranges: %d", resp.StatusCode)
 	}
 	for path, want := range map[string]string{
-		"/ranges":  `{"veryLow":55,"low":72,"target":110,"high":160,"veryHigh":240}`,
+		"/ranges":  `{"veryLow":55,"low":72,"target":110,"high":160,"veryHigh":240,"units":"mgdl"}`,
 		"/log":     `"action":"config.ranges"`,
 		"/profile": `"switches":[]`,
 	} {

@@ -42,6 +42,19 @@ func (s *Store) SetRanges(r Ranges, who string) error {
 	return s.setConfig("ranges", r, who)
 }
 
+// Units returns the glucose unit of every page and of the alarm texts: "mgdl"
+// (the default) or "mmol". The caller checks the value before SetUnits.
+func (s *Store) Units() (string, error) {
+	u := "mgdl"
+	err := s.config("units", &u)
+	return u, err
+}
+
+// SetUnits stores the glucose unit, audited as config.units.
+func (s *Store) SetUnits(u, who string) error {
+	return s.setConfig("units", u, who)
+}
+
 // Curve is one forecast curve's setting on the Timeline.
 type Curve struct {
 	On    bool   `json:"on"`

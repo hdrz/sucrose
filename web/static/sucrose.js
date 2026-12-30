@@ -23,6 +23,7 @@ const LIM = { vlow: 54, low: 70, target: 100, high: 180, vhigh: 250 };  // mg/dL
 const CONSENSUS = [54, 70, 180, 250];
 async function loadRanges() { // an answer that is missing or out of order leaves the values as they are
   const r = await API.ranges().catch(() => null); if (!r) return;
+  units = oneOf(["mgdl", "mmol"], r.units, units); // the unit is a server setting, sent with the ranges
   const v = [r.veryLow, r.low, r.target ?? 100, r.high, r.veryHigh].map(Number);
   if (v.every((x, i) => x > 0 && (!i || x > v[i - 1]))) [LIM.vlow, LIM.low, LIM.target, LIM.high, LIM.vhigh] = v;
 }
@@ -34,7 +35,7 @@ const level = v => v < LIM.vlow ? "very-low" : v < LIM.low ? "low" : v <= LIM.hi
 const $ = id => document.getElementById(id);
 const store = { get(k) { try { return localStorage.getItem(k) } catch { return null } }, set(k, v) { try { localStorage.setItem(k, v) } catch {} } };
 const oneOf = (list, v, dflt) => list.includes(v) ? v : dflt;
-let units = oneOf(["mgdl", "mmol"], store.get("units"), "mgdl");
+let units = "mgdl"; // until /ranges says (loadRanges)
 const unitName = () => units === "mmol" ? "mmol/L" : "mg/dL";
 const gl = v => units === "mmol" ? (v / 18.0182).toFixed(1) : String(Math.round(v)); // 18.0182 as Nightscout
 const u1 = v => (Math.round(v * 10) / 10).toFixed(1), u2 = v => String(Math.round(v * 100) / 100), r0 = v => String(Math.round(v));
@@ -728,11 +729,9 @@ function route() {
 }
 const redraw = () => { if (view === "now") { drawNow(); drawWindow() } else if (view === "days") drawDays(); else drawStats() };
 const choose = (id, fn) => $(id).addEventListener("click", e => { const v = e.target.dataset.v; if (v) fn(v) });
-// The unit is chosen on the Admin page. Coming back to this page (the back button
-// restores it as it was) or a change in another tab: use the unit chosen there.
-const syncUnits = () => { const u = oneOf(["mgdl", "mmol"], store.get("units"), "mgdl"); if (u !== units) { units = u; redraw() } };
-addEventListener("pageshow", syncUnits);
-addEventListener("storage", e => { if (e.key === "units") syncUnits() });
+// The unit and ranges are chosen on the Admin page. Coming back to this page (the
+// back button restores it as it was): ask the server again.
+addEventListener("pageshow", e => { if (e.persisted) loadRanges().then(redraw) });
 // A range change keeps the picked time at its place on the chart; without one, a
 // live view stays live and any other keeps its middle in the middle.
 choose("hours", v => {

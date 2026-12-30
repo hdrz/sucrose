@@ -227,3 +227,22 @@ func TestForecastSettingsDefaultThenSetAndAudited(t *testing.T) {
 		t.Errorf("ranges changed: %+v", r)
 	}
 }
+
+// The glucose unit is a server setting (it also writes the alarm texts):
+// mg/dL until set, audited as config.units.
+func TestUnitsDefaultThenSetAndAudited(t *testing.T) {
+	st, path := openTemp(t)
+	if u, err := st.Units(); err != nil || u != "mgdl" {
+		t.Fatalf("default: %q %v", u, err)
+	}
+	if err := st.SetUnits("mmol", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := st.Units(); u != "mmol" {
+		t.Errorf("after set: %q", u)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "config.units" || rows[0].who != "alice" || rows[0].after != `"mmol"` {
+		t.Errorf("audit: %+v", rows)
+	}
+}

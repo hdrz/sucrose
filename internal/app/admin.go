@@ -107,6 +107,23 @@ func (p *pages) saveForecast(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/admin?saved=forecast#forecast", http.StatusSeeOther)
 }
 
+// saveUnits takes the units form: unit is "mgdl" or "mmol". The page asks
+// first, as the unit also writes the alarm texts the phones show.
+func (p *pages) saveUnits(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 1024)
+	r.ParseForm()
+	u := r.PostForm.Get("unit")
+	if u != "mgdl" && u != "mmol" {
+		http.Error(w, "unit must be mgdl or mmol", http.StatusBadRequest)
+		return
+	}
+	if err := p.Data.SetUnits(u, p.User(r)); err != nil {
+		internalError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/admin#ranges", http.StatusSeeOther)
+}
+
 // saveAdmin takes the ranges form: five values in the unit named by "unit"
 // (mgdl or mmol), stored in whole mg/dL.
 func (p *pages) saveAdmin(w http.ResponseWriter, r *http.Request) {
@@ -176,14 +193,25 @@ func parseRanges(r *http.Request) (store.Ranges, error) {
 	return rg, nil
 }
 
-// rangesAnswer: GET /ranges, the setting in mg/dL.
+// rangesAnswer: GET /ranges, the setting in mg/dL, and the unit the pages
+// show ("mgdl" or "mmol").
 func (p *pages) rangesAnswer(w http.ResponseWriter, r *http.Request) {
 	ranges, err := p.Data.Ranges()
 	if err != nil {
 		internalError(w, err)
 		return
 	}
-	writeJSON(w, r, ranges)
+	units, err := p.Data.Units()
+	if err != nil {
+		internalError(w, err)
+		return
+	}
+	// The struct embeds store.Ranges: its fields appear at the top level of the
+	// JSON, next to units.
+	writeJSON(w, r, struct {
+		store.Ranges
+		Units string `json:"units"`
+	}{ranges, units})
 }
 
 // profileAnswer: GET /profile, the stored profiles and the switches.
