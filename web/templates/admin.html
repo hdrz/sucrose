@@ -50,6 +50,14 @@
     {{range .Curves}}<label><input type="checkbox" name="{{.Key}}"{{if .On}} checked{{end}}><span><b>{{.Name}}</b> <small>{{.About}}</small></span><input type="color" name="{{.Key}}Color" value="{{.Color}}" data-default="{{.Default}}" aria-label="{{.Name}} color"></label>
     {{end}}<div class="step"><button class="btn main" type="submit">Save curves</button><button class="btn" type="button" id="curveDefaults">Use default colors</button></div>
   </form>
+  <form method="post" action="/admin/alarms" id="alarmForm" class="curves">
+    <h2 id="alarms">Alarms</h2>
+    <p class="note">What the server sends to AAPS phones that have "notifications from Nightscout alarms" on. The glucose limits are the ranges above.</p>
+    <!-- The server writes its error or "Saved." into this paragraph. -->
+    <p id="alarmMessage" class="message" role="status">{{.AlarmMessage}}</p>
+    {{range .Alarms}}<label><input type="checkbox" name="{{.Key}}"{{if .On}} checked{{end}}><span><b>{{.Name}}</b> <small>{{.About}}</small></span></label>
+    {{end}}<div class="step"><button class="btn main" type="submit">Save alarms</button></div>
+  </form>
 </main>
 
 <main class="wrap" id="view-profile" hidden>

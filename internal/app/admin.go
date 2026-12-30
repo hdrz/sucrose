@@ -33,6 +33,35 @@ type adminView struct {
 
 	Curves       []curveView // the forecast curves form
 	CurveMessage string      // its error or "Saved."
+
+	Alarms       []alarmView // the alarms form
+	AlarmMessage string      // its error or "Saved."
+}
+
+// alarmView is one row of the alarms form.
+type alarmView struct {
+	Key, Name, About string
+	On               bool
+}
+
+// glucoseText writes mg/dL in the server's unit: "70 mg/dL" or "3.9 mmol/L".
+func glucoseText(mgdl int, units string) string {
+	if units == "mmol" {
+		return fmt.Sprintf("%.1f mmol/L", float64(mgdl)/mmolFactor)
+	}
+	return fmt.Sprintf("%d mg/dL", mgdl)
+}
+
+// alarmRows lists the alarms as the form shows them; the limits come from the ranges.
+func alarmRows(a store.AlarmSettings, r store.Ranges, units string) []alarmView {
+	return []alarmView{
+		{"urgentLow", "Urgent low", "below very low (" + glucoseText(r.VeryLow, units) + ")", a.UrgentLow},
+		{"low", "Low", "below low (" + glucoseText(r.Low, units) + ")", a.Low},
+		{"high", "High", "above high (" + glucoseText(r.High, units) + ")", a.High},
+		{"urgentHigh", "Urgent high", "above very high (" + glucoseText(r.VeryHigh, units) + ")", a.UrgentHigh},
+		{"staleWarn", "No data", "no new reading for 15 minutes", a.StaleWarn},
+		{"staleUrgent", "No data, urgent", "no new reading for 30 minutes", a.StaleUrgent},
+	}
 }
 
 // curveView is one row of the forecast curves form.
@@ -66,6 +95,19 @@ func (p *pages) view(r *http.Request) adminView {
 		f, v.CurveMessage = store.DefaultForecast, "Your forecast settings could not be loaded; these are the defaults. Reload before you change anything."
 	}
 	v.Curves = curveRows(f)
+	a, err := p.Data.AlarmSettings()
+	if err != nil {
+		a, v.AlarmMessage = store.DefaultAlarms, "Your alarm settings could not be loaded; these are the defaults. Reload before you change anything."
+	}
+	rg, err := p.Data.Ranges()
+	if err != nil {
+		rg = store.DefaultRanges
+	}
+	units, err := p.Data.Units()
+	if err != nil {
+		units = "mgdl"
+	}
+	v.Alarms = alarmRows(a, rg, units)
 	return v
 }
 
@@ -76,6 +118,8 @@ func (p *pages) admin(w http.ResponseWriter, r *http.Request) {
 		v.Message = "Saved."
 	case "forecast":
 		v.CurveMessage = "Saved."
+	case "alarms":
+		v.AlarmMessage = "Saved."
 	}
 	render(w, http.StatusOK, "admin.html", v)
 }
@@ -105,6 +149,20 @@ func (p *pages) saveForecast(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.Redirect(w, r, "/admin?saved=forecast#forecast", http.StatusSeeOther)
+}
+
+// saveAlarms takes the alarms form: a checkbox per alarm, sent only when ticked.
+func (p *pages) saveAlarms(w http.ResponseWriter, r *http.Request) {
+	r.Body = http.MaxBytesReader(w, r.Body, 4096)
+	r.ParseForm()
+	on := func(key string) bool { return r.PostForm.Get(key) == "on" }
+	a := store.AlarmSettings{UrgentLow: on("urgentLow"), Low: on("low"), High: on("high"),
+		UrgentHigh: on("urgentHigh"), StaleWarn: on("staleWarn"), StaleUrgent: on("staleUrgent")}
+	if err := p.Data.SetAlarmSettings(a, p.User(r)); err != nil {
+		internalError(w, err)
+		return
+	}
+	http.Redirect(w, r, "/admin?saved=alarms#alarms", http.StatusSeeOther)
 }
 
 // saveUnits takes the units form: unit is "mgdl" or "mmol". The page asks

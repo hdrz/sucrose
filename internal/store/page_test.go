@@ -246,3 +246,26 @@ func TestUnitsDefaultThenSetAndAudited(t *testing.T) {
 		t.Errorf("audit: %+v", rows)
 	}
 }
+
+// Which alarms the server sends: all on until set (as Nightscout), audited as
+// config.alarms.
+func TestAlarmSettingsDefaultThenSetAndAudited(t *testing.T) {
+	st, path := openTemp(t)
+	a, err := st.AlarmSettings()
+	all := store.AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+	if err != nil || a != all || a != store.DefaultAlarms {
+		t.Fatalf("default: %+v %v", a, err)
+	}
+	set := all
+	set.High = false
+	if err := st.SetAlarmSettings(set, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.AlarmSettings(); got != set {
+		t.Errorf("after set: %+v", got)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "config.alarms" || rows[0].who != "alice" || !strings.Contains(rows[0].after, `"high":false`) {
+		t.Errorf("audit: %+v", rows)
+	}
+}

@@ -55,6 +55,33 @@ func (s *Store) SetUnits(u, who string) error {
 	return s.setConfig("units", u, who)
 }
 
+// AlarmSettings say which alarms the server sends the phones (docs/design.md,
+// "Alarms"). The glucose limits are the Ranges; "stale" is no new reading for
+// 15 (warning) or 30 minutes (urgent).
+type AlarmSettings struct {
+	UrgentLow   bool `json:"urgentLow"`
+	Low         bool `json:"low"`
+	High        bool `json:"high"`
+	UrgentHigh  bool `json:"urgentHigh"`
+	StaleWarn   bool `json:"staleWarn"`
+	StaleUrgent bool `json:"staleUrgent"`
+}
+
+// DefaultAlarms: every alarm on, as Nightscout.
+var DefaultAlarms = AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+
+// AlarmSettings returns the alarm setting, or DefaultAlarms.
+func (s *Store) AlarmSettings() (AlarmSettings, error) {
+	a := DefaultAlarms
+	err := s.config("alarms", &a)
+	return a, err
+}
+
+// SetAlarmSettings stores the alarm setting, audited as config.alarms.
+func (s *Store) SetAlarmSettings(a AlarmSettings, who string) error {
+	return s.setConfig("alarms", a, who)
+}
+
 // Curve is one forecast curve's setting on the Timeline.
 type Curve struct {
 	On    bool   `json:"on"`

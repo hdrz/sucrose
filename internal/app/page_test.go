@@ -34,6 +34,8 @@ type fakeData struct {
 	size       int64
 	units      string // "" reads as mgdl
 	unitsBy    string
+	alarms     *store.AlarmSettings // nil reads as the default
+	alarmsBy   string
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -76,6 +78,16 @@ func (f *fakeData) Units() (string, error) {
 		return "mgdl", nil
 	}
 	return f.units, nil
+}
+func (f *fakeData) AlarmSettings() (store.AlarmSettings, error) {
+	if f.alarms == nil {
+		return store.DefaultAlarms, nil
+	}
+	return *f.alarms, nil
+}
+func (f *fakeData) SetAlarmSettings(a store.AlarmSettings, who string) error {
+	f.alarms, f.alarmsBy = &a, who
+	return nil
 }
 func (f *fakeData) SetUnits(u, who string) error {
 	f.units, f.unitsBy = u, who
@@ -679,6 +691,48 @@ func TestUnitsOnTheAdminPage(t *testing.T) {
 		t.Errorf("a refused unit changed the setting: %q", data.units)
 	}
 	if w := postTo(h, "/admin/units", url.Values{"unit": {"mgdl"}}, "Sec-Fetch-Site: cross-site"); w.Code != 403 {
+		t.Errorf("cross-site post: %d, want 403", w.Code)
+	}
+}
+
+// The Alarms card: a checkbox per alarm, all on by default; POST /admin/alarms
+// stores the ticked ones.
+func TestAlarmSettingsOnTheAdminPage(t *testing.T) {
+	h, data := newPage(t)
+	body := get(h, "/admin").Body.String()
+	for _, k := range []string{"urgentLow", "low", "high", "urgentHigh", "staleWarn", "staleUrgent"} {
+		if !strings.Contains(body, `name="`+k+`" checked`) {
+			t.Errorf("admin page: %s is not ticked", k)
+		}
+	}
+	if !strings.Contains(body, "below low (70 mg/dL)") {
+		t.Error("the low alarm does not name its limit")
+	}
+	data.units = "mmol"
+	if !strings.Contains(get(h, "/admin").Body.String(), "below low (3.9 mmol/L)") {
+		t.Error("the limit is not in the server's unit")
+	}
+	data.units = ""
+	if !strings.Contains(body, `action="/admin/alarms"`) {
+		t.Error("admin page has no alarms form")
+	}
+	form := url.Values{}
+	for _, k := range []string{"urgentLow", "low", "urgentHigh", "staleUrgent"} {
+		form.Set(k, "on")
+	}
+	w := postTo(h, "/admin/alarms", form)
+	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=alarms#alarms" {
+		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	want := store.AlarmSettings{UrgentLow: true, Low: true, UrgentHigh: true, StaleUrgent: true}
+	if data.alarms == nil || *data.alarms != want || data.alarmsBy != "alice" {
+		t.Errorf("saved %+v by %q", data.alarms, data.alarmsBy)
+	}
+	body = get(h, "/admin?saved=alarms").Body.String()
+	if !strings.Contains(body, `id="alarmMessage" class="message" role="status">Saved.</p>`) || !strings.Contains(body, `name="high">`) {
+		t.Error("after saving: no message by the alarms, or high still ticked")
+	}
+	if w := postTo(h, "/admin/alarms", form, "Sec-Fetch-Site: cross-site"); w.Code != 403 {
 		t.Errorf("cross-site post: %d, want 403", w.Code)
 	}
 }
