@@ -122,6 +122,11 @@ func TestNoData(t *testing.T) {
 	if n := only(t, alarm.Check(in, now)); n.Level != alarm.Warn {
 		t.Errorf("urgent off: %+v", n)
 	}
+	// A long gap is written in hours.
+	if n := only(t, alarm.Check(input(at(19*60+36, 120, "")), now)); n.Title != "Urgent: no data for 19 h 36 min" ||
+		!strings.HasPrefix(n.Message, "Last received: 19 h 36 min ago") {
+		t.Errorf("19 h: %+v", n)
+	}
 	// Nothing ever received: nothing to say.
 	if got := alarm.Check(input(), now); len(got) != 0 {
 		t.Errorf("no readings: %+v", got)

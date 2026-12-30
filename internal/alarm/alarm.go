@@ -97,16 +97,25 @@ func Check(in Input, now time.Time) []Notice {
 		level = Warn
 	}
 	if level != 0 {
-		minutes := int(age / time.Minute)
+		ago := ageText(age)
 		out = append(out, Notice{
 			Level:     level,
-			Title:     fmt.Sprintf("%s: no data for %d min", levelWords[level], minutes),
-			Message:   fmt.Sprintf("Last received: %d min ago\n%s", minutes, message(in)),
+			Title:     fmt.Sprintf("%s: no data for %s", levelWords[level], ago),
+			Message:   fmt.Sprintf("Last received: %s ago\n%s", ago, message(in)),
 			EventName: "timeago", Group: GroupStale, Plugin: &timeAgo,
 			Key: fmt.Sprintf("timeago_%d", level),
 		})
 	}
 	return out
+}
+
+// ageText writes a time without readings: "16 min", or "19 h 36 min" from an hour on.
+func ageText(d time.Duration) string {
+	m := int(d / time.Minute)
+	if m < 60 {
+		return fmt.Sprintf("%d min", m)
+	}
+	return fmt.Sprintf("%d h %d min", m/60, m%60)
 }
 
 // glucoseAlarm compares the reading with the ranges, as Nightscout's simple
