@@ -148,6 +148,8 @@ master, latest release v15.0.9; API v3 version 3.0.5): `lib/api3/swagger.yaml`,
 
 ### AAPS 4.0.x, NSClient v3
 
+Checked again against AAPS 4.0.2 (2026-12-30); every new call was tried against sucrose.
+
 Source: `nightscout/AndroidAPS` – `core/nssdk/.../networking/NightscoutApi.kt`,
 `plugins/sync/.../nsclientV3/NSClientV3Plugin.kt`, `.../services/NSClientV3Service.kt`,
 `.../nsclientV3/clientcontrol/*`.
@@ -161,10 +163,11 @@ Source: `nightscout/AndroidAPS` – `core/nssdk/.../networking/NightscoutApi.kt`
 | `GET /api/v3/treatments?sort=created_at&created_at$gt=<iso>&limit=<n>` | treatments since |
 | `GET /api/v3/{entries,treatments,devicestatus,profile,settings}/history/<ms>?limit=<n>` | changes since |
 | `POST /api/v3/{entries,treatments,devicestatus,profile,food,settings}` | upload |
-| `PATCH /api/v3/{entries,treatments,settings}/<id>` | update |
+| `PATCH /api/v3/{entries,treatments,food,settings}/<id>` | update (food: only the fields a user edits; `null` clears one; since 4.0.2) |
 | `PUT /api/v3/settings/<id>` | upsert a settings doc |
-| `DELETE /api/v3/{entries,treatments,settings}/<id>[?permanent=true]` | delete |
+| `DELETE /api/v3/{entries,treatments,food,settings}/<id>[?permanent=true]` | delete (food: soft delete, since 4.0.2) |
 | `GET /api/v3/profile?…` (latest), `GET /api/v3/food?limit=`, `GET /api/v3/settings[/<id>]` | read |
+| `GET /api/v3/treatments?pumpSerial$re=.&srvCreated$gt=0[&subject$nin='<a>\|<b>']&fields=subject&limit=1` | Full sync on a master (since 4.0.2): which subjects wrote pump records; asked again with each answer added to the quoted `nin` list until the result is empty |
 | `/api/v2/authorization/roles`, `/subjects`, `/debug/check/<perm>` | newer admin/pairing helpers; check whether pairing needs them |
 
 - Polling: every 5 min (1 min when its last glucose value is more than 5 min old)
@@ -172,6 +175,8 @@ Source: `nightscout/AndroidAPS` – `core/nssdk/.../networking/NightscoutApi.kt`
   by changes on the phone, not by the websocket.
 - Websocket: Socket.IO at `<url>/storage` (`create`, `update`, `delete`) and optionally
   `<url>/alarm` (`announcement`, `alarm`, `urgent_alarm`, `clear_alarm`).
+- **Version:** since 4.0.2 AAPS shows a notice when the server's `version` is below
+  15.0.9 (the sync goes on). sucrose reports 15.0.9.
 - **Client control** (follower phone → master phone): the follower writes HMAC-signed
   envelopes to `settings` (`aaps_clientcontrol_hello_<clientId>`,
   `aaps_clientcontrol_cmd_<clientId>_<counter>`). The master receives them **only via
@@ -204,9 +209,9 @@ Read in AAPS's own contract tests (`core/nssdk/src/jvmTest/.../networking`,
 - **Clock skew:** AAPS treats a `401` whose body contains `Date header out of tolerance`
   as a wrong phone clock (and does not refresh its token). Current Nightscout no longer
   checks the `Date` header, so neither does sucrose; AAPS never sees that answer.
-- **`lastModified` key for food:** AAPS's `LastModified` model reads the collection
-  times under `foods`, but Nightscout (and sucrose) send `food`. So AAPS always reads 0
-  for food. This looks like an AAPS bug; sucrose sends `food` as Nightscout does.
+- **`lastModified` key for food:** AAPS's `LastModified` model read the collection
+  times under `foods`, but Nightscout (and sucrose) send `food`, so AAPS always read 0
+  for food. Fixed in AAPS 4.0.2 (#5675): it now reads `food`.
 
 ## Socket.IO server protocol (what sucrose must speak)
 
