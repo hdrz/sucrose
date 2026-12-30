@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"sucrose/internal/store"
 )
@@ -225,5 +226,60 @@ func TestForecastSettingsDefaultThenSetAndAudited(t *testing.T) {
 	// The ranges are a separate setting.
 	if r, _ := st.Ranges(); r != store.DefaultRanges {
 		t.Errorf("ranges changed: %+v", r)
+	}
+}
+
+// The glucose unit is a server setting (it also writes the alarm texts):
+// mg/dL until set, audited as config.units.
+func TestUnitsDefaultThenSetAndAudited(t *testing.T) {
+	st, path := openTemp(t)
+	if u, err := st.Units(); err != nil || u != "mgdl" {
+		t.Fatalf("default: %q %v", u, err)
+	}
+	if err := st.SetUnits("mmol", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if u, _ := st.Units(); u != "mmol" {
+		t.Errorf("after set: %q", u)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "config.units" || rows[0].who != "alice" || rows[0].after != `"mmol"` {
+		t.Errorf("audit: %+v", rows)
+	}
+}
+
+// Which alarms the server sends: all on until set (as Nightscout), audited as
+// config.alarms.
+func TestAlarmSettingsDefaultThenSetAndAudited(t *testing.T) {
+	st, path := openTemp(t)
+	a, err := st.AlarmSettings()
+	all := store.AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+	if err != nil || a != all || a != store.DefaultAlarms {
+		t.Fatalf("default: %+v %v", a, err)
+	}
+	set := all
+	set.High = false
+	if err := st.SetAlarmSettings(set, "alice"); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := st.AlarmSettings(); got != set {
+		t.Errorf("after set: %+v", got)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "config.alarms" || rows[0].who != "alice" || !strings.Contains(rows[0].after, `"high":false`) {
+		t.Errorf("audit: %+v", rows)
+	}
+}
+
+// A snooze from a phone writes one Admin log line: who, which alarm, how long.
+func TestLogSnooze(t *testing.T) {
+	st, path := openTemp(t)
+	if err := st.LogSnooze("parent", 2, "default", 30*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	rows := auditRows(t, path)
+	if len(rows) != 1 || rows[0].action != "alarm.snooze" || rows[0].who != "parent" ||
+		rows[0].after != `{"group":"default","level":2,"minutes":30}` {
+		t.Errorf("audit: %+v", rows)
 	}
 }

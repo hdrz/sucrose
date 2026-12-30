@@ -3,7 +3,7 @@
 A plain explanation (2026-12-30), from the Nightscout 15.0.9 source (`lib/api3/alarmSocket.js`,
 `lib/api3/doc/alarmsockets.md`, `lib/notifications.js`, `lib/settings.js`, `lib/plugins/`)
 and AAPS 4.0.2 (`plugins/sync/.../nsclientV3/ws/SocketNsConnection.kt`, `NsFrameHandler.kt`).
-Nothing of this is built yet; it is the groundwork for a later PR.
+Built on 2026-12-30 (branch `feature/alarms`); the decisions are in `docs/design.md`, "Alarms".
 
 ## How Nightscout does it
 

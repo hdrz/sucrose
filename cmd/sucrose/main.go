@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -19,6 +20,7 @@ import (
 	"syscall"
 	"time"
 
+	"sucrose/internal/alarm"
 	"sucrose/internal/app"
 	"sucrose/internal/auth"
 	"sucrose/internal/guard"
@@ -121,7 +123,20 @@ func serve(args []string, stdout, stderr io.Writer) int {
 	throttle := guard.NewThrottle(nil)
 
 	// The push hub: followers' sockets at /socket.io/, fed by every API write.
-	hub := push.New(push.Config{Subject: st.SubjectByTokenHash, Guard: throttle})
+	alarms := &alarm.Tracker{}
+	hub := push.New(push.Config{
+		Subject: st.SubjectByTokenHash, Guard: throttle,
+		// The alarms (docs/design.md, "Alarms"): one tracker for every phone, fed
+		// from the store after each reading or device status, and at the start.
+		Alarms:     alarms,
+		AlarmInput: func() (alarm.Input, error) { return alarm.Load(st, time.Now()) },
+		Snoozed: func(subject string, level int, group string, d time.Duration) {
+			if err := st.LogSnooze(subject, level, group, d); err != nil {
+				log.Printf("alarm: logging a snooze: %v", err)
+			}
+		},
+	})
+	hub.RefreshAlarms()
 
 	// One handler for everything: /api/… goes to the Nightscout API, /socket.io/
 	// to the push hub, the rest to the web pages. The longest matching pattern wins.
@@ -137,7 +152,8 @@ func serve(args []string, stdout, stderr io.Writer) int {
 		JWTKey:         jwtKey,
 		StorageVersion: sqliteVersion,
 	}))
-	mux.Handle("/", app.New(app.Config{User: user, Known: known, Data: st, Guard: throttle}))
+	mux.Handle("/", app.New(app.Config{User: user, Known: known, Data: st, Guard: throttle,
+		AlarmSnoozed: func(level int, group string) bool { return alarms.Snoozed(level, group, time.Now()) }}))
 	// Only Caddy can reach the Unix socket, so only there are its headers with
 	// the client's address and scheme believed.
 	trustForwarded := strings.HasPrefix(*addr, "unix:")

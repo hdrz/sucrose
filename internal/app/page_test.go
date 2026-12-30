@@ -32,6 +32,10 @@ type fakeData struct {
 	forecast   store.ForecastSettings
 	forecastBy string
 	size       int64
+	units      string // "" reads as mgdl
+	unitsBy    string
+	alarms     *store.AlarmSettings // nil reads as the default
+	alarmsBy   string
 }
 
 func (f *fakeData) Glucose(from, to int64) ([]store.Reading, error) {
@@ -69,6 +73,26 @@ func (f *fakeData) SetForecastSettings(s store.ForecastSettings, who string) err
 	return nil
 }
 func (f *fakeData) DatabaseSize() (int64, error) { return f.size, nil }
+func (f *fakeData) Units() (string, error) {
+	if f.units == "" {
+		return "mgdl", nil
+	}
+	return f.units, nil
+}
+func (f *fakeData) AlarmSettings() (store.AlarmSettings, error) {
+	if f.alarms == nil {
+		return store.DefaultAlarms, nil
+	}
+	return *f.alarms, nil
+}
+func (f *fakeData) SetAlarmSettings(a store.AlarmSettings, who string) error {
+	f.alarms, f.alarmsBy = &a, who
+	return nil
+}
+func (f *fakeData) SetUnits(u, who string) error {
+	f.units, f.unitsBy = u, who
+	return nil
+}
 func (f *fakeData) AuditLog(before int64, limit int, kind string) ([]store.AuditEntry, bool, error) {
 	f.logAsked = fmt.Sprint(before, " ", limit, " ", kind)
 	return []store.AuditEntry{{ID: 7, At: 1798463847337, Who: "cli", Action: "subject.token", Collection: "subjects",
@@ -335,7 +359,7 @@ func TestAdminRefusals(t *testing.T) {
 
 func TestRangesProfileAndLog(t *testing.T) {
 	h, data := newPage(t)
-	if got := strings.TrimSpace(get(h, "/ranges").Body.String()); got != `{"veryLow":54,"low":70,"target":100,"high":180,"veryHigh":250}` {
+	if got := strings.TrimSpace(get(h, "/ranges").Body.String()); got != `{"veryLow":54,"low":70,"target":100,"high":180,"veryHigh":250,"units":"mgdl"}` {
 		t.Errorf("/ranges %s", got)
 	}
 	if got := strings.TrimSpace(get(h, "/profile").Body.String()); got != `{"profiles":null,"active":null,"switches":[]}` {
@@ -638,5 +662,95 @@ func TestEveryPageLinksToTheSource(t *testing.T) {
 		if !strings.Contains(get(h, path).Body.String(), `<a href="https://github.com/hdrz/sucrose">Source</a>`) {
 			t.Errorf("%s has no link to the source", path)
 		}
+	}
+}
+
+// The glucose unit is chosen on the Admin page for every browser: POST
+// /admin/units, then /ranges carries it to both pages.
+func TestUnitsOnTheAdminPage(t *testing.T) {
+	h, data := newPage(t)
+	if body := get(h, "/admin").Body.String(); !strings.Contains(body, `action="/admin/units"`) {
+		t.Error("admin page has no units form")
+	}
+	w := postTo(h, "/admin/units", url.Values{"unit": {"mmol"}})
+	if w.Code != 303 || w.Header().Get("Location") != "/admin#ranges" {
+		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	if data.units != "mmol" || data.unitsBy != "alice" {
+		t.Errorf("saved %q by %q", data.units, data.unitsBy)
+	}
+	if got := get(h, "/ranges").Body.String(); !strings.Contains(got, `"units":"mmol"`) {
+		t.Errorf("/ranges %s", got)
+	}
+	for _, bad := range []string{"", "mg", "MMOL"} {
+		if w := postTo(h, "/admin/units", url.Values{"unit": {bad}}); w.Code != 400 {
+			t.Errorf("unit %q: %d, want 400", bad, w.Code)
+		}
+	}
+	if data.units != "mmol" {
+		t.Errorf("a refused unit changed the setting: %q", data.units)
+	}
+	if w := postTo(h, "/admin/units", url.Values{"unit": {"mgdl"}}, "Sec-Fetch-Site: cross-site"); w.Code != 403 {
+		t.Errorf("cross-site post: %d, want 403", w.Code)
+	}
+}
+
+// The Alarms card: a checkbox per alarm, all on by default; POST /admin/alarms
+// stores the ticked ones.
+func TestAlarmSettingsOnTheAdminPage(t *testing.T) {
+	h, data := newPage(t)
+	body := get(h, "/admin").Body.String()
+	for _, k := range []string{"urgentLow", "low", "high", "urgentHigh", "staleWarn", "staleUrgent"} {
+		if !strings.Contains(body, `name="`+k+`" checked`) {
+			t.Errorf("admin page: %s is not ticked", k)
+		}
+	}
+	if !strings.Contains(body, "below low (70 mg/dL)") {
+		t.Error("the low alarm does not name its limit")
+	}
+	data.units = "mmol"
+	if !strings.Contains(get(h, "/admin").Body.String(), "below low (3.9 mmol/L)") {
+		t.Error("the limit is not in the server's unit")
+	}
+	data.units = ""
+	if !strings.Contains(body, `action="/admin/alarms"`) {
+		t.Error("admin page has no alarms form")
+	}
+	form := url.Values{}
+	for _, k := range []string{"urgentLow", "low", "urgentHigh", "staleUrgent"} {
+		form.Set(k, "on")
+	}
+	w := postTo(h, "/admin/alarms", form)
+	if w.Code != 303 || w.Header().Get("Location") != "/admin?saved=alarms#alarms" {
+		t.Fatalf("save: %d %v %s", w.Code, w.Header(), w.Body)
+	}
+	want := store.AlarmSettings{UrgentLow: true, Low: true, UrgentHigh: true, StaleUrgent: true}
+	if data.alarms == nil || *data.alarms != want || data.alarmsBy != "alice" {
+		t.Errorf("saved %+v by %q", data.alarms, data.alarmsBy)
+	}
+	body = get(h, "/admin?saved=alarms").Body.String()
+	if !strings.Contains(body, `id="alarmMessage" class="message" role="status">Saved.</p>`) || !strings.Contains(body, `name="high">`) {
+		t.Error("after saving: no message by the alarms, or high still ticked")
+	}
+	if w := postTo(h, "/admin/alarms", form, "Sec-Fetch-Site: cross-site"); w.Code != 403 {
+		t.Errorf("cross-site post: %d, want 403", w.Code)
+	}
+}
+
+// /status carries the alarms in force, as the phones get them, and whether a
+// phone snoozed them: the Timeline shows them as a banner.
+func TestStatusAlarms(t *testing.T) {
+	h, data := newPage(t)
+	if got := get(h, "/status").Body.String(); strings.Contains(got, `"alarms"`) {
+		t.Errorf("in range: %s", got)
+	}
+	data.readings = append(data.readings, store.Reading{Date: ms(time.Minute), SGV: 50, Direction: "SingleDown"})
+	if got := get(h, "/status").Body.String(); !strings.Contains(got, `"alarms":[{"level":2,"title":"Urgent LOW 50 mg/dL","snoozed":false}]`) {
+		t.Errorf("low: %s", got)
+	}
+	snoozed := app.New(app.Config{User: fixedUser("alice"), Now: func() time.Time { return pageNow }, Data: data,
+		AlarmSnoozed: func(level int, group string) bool { return level == 2 && group == "default" }})
+	if got := get(snoozed, "/status").Body.String(); !strings.Contains(got, `"snoozed":true`) {
+		t.Errorf("snoozed: %s", got)
 	}
 }

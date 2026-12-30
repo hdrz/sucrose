@@ -11,8 +11,10 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"sucrose/internal/store"
 	"time"
+
+	"sucrose/internal/alarm"
+	"sucrose/internal/store"
 )
 
 // maxSpan is the longest time span one /data request may ask for. The 90-day
@@ -94,6 +96,30 @@ type status struct {
 
 	Forecast *forecast              `json:"forecast,omitempty"` // the latest loop run's curves, when fresh
 	Curves   store.ForecastSettings `json:"curves"`             // which curves to draw, and their colors (Admin page)
+
+	Alarms []alarmState `json:"alarms,omitempty"` // the alarms in force, as the phones get them
+}
+
+// alarmState is an alarm in force, for the Timeline's banner.
+type alarmState struct {
+	Level   int    `json:"level"` // 1 warning, 2 urgent
+	Title   string `json:"title"`
+	Snoozed bool   `json:"snoozed"`
+}
+
+// alarmsOf checks the alarms as the server sends them (internal/alarm). The
+// banner is only shown, so an error leaves it out.
+func (p *pages) alarmsOf() []alarmState {
+	in, err := alarm.Load(p.Data, p.Now())
+	if err != nil {
+		return nil
+	}
+	var out []alarmState
+	for _, n := range alarm.Check(in, p.Now()) {
+		snoozed := p.AlarmSnoozed != nil && p.AlarmSnoozed(n.Level, n.Group)
+		out = append(out, alarmState{n.Level, n.Title, snoozed})
+	}
+	return out
 }
 
 // statusAnswer: GET /status.
@@ -108,6 +134,7 @@ func (p *pages) statusAnswer(w http.ResponseWriter, r *http.Request) {
 		s = statusOf(doc)
 		s.Forecast = forecastOf(doc, p.Now())
 	}
+	s.Alarms = p.alarmsOf()
 	if s.Curves, err = p.Data.ForecastSettings(); err != nil {
 		internalError(w, err)
 		return

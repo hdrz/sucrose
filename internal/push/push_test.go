@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"sucrose/internal/alarm"
 	"sucrose/internal/auth"
 	"sucrose/internal/guard"
 	"sucrose/internal/push"
@@ -641,5 +643,172 @@ func TestAWrongTokenDelaysTheAddressAndSubject(t *testing.T) {
 	cl2, _ := f.handshake(t)
 	if got := cl2.subscribed(phoneToken, `["entries"]`); !strings.Contains(got, "Too many failed logins, try again in 1 s") {
 		t.Errorf("right token while delayed: %s", got)
+	}
+}
+
+// alarmFixture is a hub with alarms: input is what AlarmInput answers.
+type alarmFixture struct {
+	fixture
+	mu      sync.Mutex
+	input   alarm.Input
+	snoozed []string
+}
+
+func (a *alarmFixture) set(in alarm.Input) {
+	a.mu.Lock()
+	a.input = in
+	a.mu.Unlock()
+}
+
+func newAlarmHub(t *testing.T) *alarmFixture {
+	t.Helper()
+	a := &alarmFixture{}
+	subs := &subjects{m: map[string]store.Subject{
+		auth.TokenHash(phoneToken):  {Name: "phone", Role: "uploader"},
+		auth.TokenHash(parentToken): {Name: "parent", Role: "follower"},
+	}}
+	hub := push.New(push.Config{
+		Subject:      subs.byHash,
+		PingInterval: 300 * time.Millisecond, PingTimeout: 200 * time.Millisecond, SubscribeTimeout: 500 * time.Millisecond,
+		Alarms: &alarm.Tracker{},
+		AlarmInput: func() (alarm.Input, error) {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.input, nil
+		},
+		Snoozed: func(subject string, level int, group string, d time.Duration) {
+			a.mu.Lock()
+			a.snoozed = append(a.snoozed, fmt.Sprintf("%s %d %s %s", subject, level, group, d))
+			a.mu.Unlock()
+		},
+	})
+	srv := httptest.NewServer(hub)
+	t.Cleanup(func() { hub.Close(); srv.Close() })
+	a.fixture = fixture{hub, srv, subs}
+	return a
+}
+
+// glucoseNow is an alarm input with one reading of sgv taken now.
+func glucoseNow(sgv float64) alarm.Input {
+	return alarm.Input{Readings: []store.Reading{{Date: time.Now().UnixMilli(), SGV: sgv}},
+		Ranges: store.DefaultRanges, Settings: store.DefaultAlarms, Units: "mgdl"}
+}
+
+// alarmSubscribed connects to /alarm and subscribes with token; it returns the ack.
+func (c *client) alarmSubscribed(token string) string {
+	c.t.Helper()
+	c.send("40/alarm,")
+	c.pollFor("40/alarm,")
+	c.send(`42/alarm,0["subscribe",{"accessToken":"` + token + `"}]`)
+	return c.pollFor("43/alarm,0")
+}
+
+func TestAlarmSubscribe(t *testing.T) {
+	a := newAlarmHub(t)
+	cl, _ := a.handshake(t)
+	if got := cl.alarmSubscribed(parentToken); got != `43/alarm,0[{"message":"Subscribed for alarms","success":true}]` {
+		t.Errorf("follower: %s", got)
+	}
+	bad, _ := a.handshake(t)
+	if got := bad.alarmSubscribed("nobody-0000000000000000"); !strings.Contains(got, `"success":false`) {
+		t.Errorf("bad token: %s", got)
+	}
+}
+
+// A reading published on /storage updates the alarms; subscribers get them.
+func TestAReadingRaisesAnAlarm(t *testing.T) {
+	a := newAlarmHub(t)
+	cl, _ := a.handshake(t)
+	cl.alarmSubscribed(parentToken)
+	a.set(glucoseNow(50))
+	a.hub.Publish("create", "entries", []byte(`{"sgv":50}`), "")
+	got := cl.pollFor("42/alarm,")
+	if !strings.HasPrefix(got, `42/alarm,["urgent_alarm",{"level":2,"title":"Urgent LOW 50 mg/dL"`) || !strings.Contains(got, `"eventName":"low"`) {
+		t.Errorf("alarm: %s", got)
+	}
+	// A phone that subscribes now gets it at once.
+	late, _ := a.handshake(t)
+	late.send("40/alarm,")
+	late.pollFor("40/alarm,")
+	late.send(`42/alarm,1["subscribe",{"accessToken":"` + phoneToken + `"}]`)
+	if got := late.pollFor("42/alarm,"); !strings.HasPrefix(got, `42/alarm,["urgent_alarm"`) {
+		t.Errorf("late subscriber: %s", got)
+	}
+}
+
+// A snooze silences the alarm for everyone and tells the others with a clear.
+func TestASnoozeClearsTheOthers(t *testing.T) {
+	a := newAlarmHub(t)
+	one, _ := a.handshake(t)
+	one.alarmSubscribed(parentToken)
+	two, _ := a.handshake(t)
+	two.alarmSubscribed(phoneToken)
+	a.set(glucoseNow(60))
+	a.hub.Publish("create", "entries", nil, "")
+	one.pollFor(`42/alarm,["alarm"`)
+	two.pollFor(`42/alarm,["alarm"`)
+	one.send(`42/alarm,["ack",1,"default",1800000]`)
+	if got := two.pollFor("42/alarm,"); !strings.HasPrefix(got, `42/alarm,["clear_alarm",{"level":0,"title":"All Clear"`) {
+		t.Errorf("the other phone: %s", got)
+	}
+	a.mu.Lock()
+	snoozed := strings.Join(a.snoozed, ";")
+	a.mu.Unlock()
+	if snoozed != "parent 1 default 30m0s" {
+		t.Errorf("snoozed: %q", snoozed)
+	}
+	// Still low, but snoozed: the next reading sends nothing new.
+	a.hub.Publish("create", "entries", nil, "")
+	a.hub.Publish("create", "treatments", []byte(`{"eventType":"Announcement","notes":"site change"}`), "")
+	if got := two.pollFor("42/alarm,"); !strings.HasPrefix(got, `42/alarm,["announcement"`) || !strings.Contains(got, `"message":"site change"`) {
+		t.Errorf("after the snooze: %s", got)
+	}
+}
+
+// A client that has not subscribed may not snooze.
+func TestOnlySubscribersSnooze(t *testing.T) {
+	a := newAlarmHub(t)
+	cl, _ := a.handshake(t)
+	cl.send("40/alarm,")
+	cl.pollFor("40/alarm,")
+	cl.send(`42/alarm,["ack",1,"default",1800000]`)
+	time.Sleep(50 * time.Millisecond)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.snoozed) != 0 {
+		t.Errorf("snoozed without subscribing: %v", a.snoozed)
+	}
+}
+
+// A phone that subscribes while the no-data alarm is in force gets it at once.
+func TestASubscriberGetsNoDataAtOnce(t *testing.T) {
+	a := newAlarmHub(t)
+	in := glucoseNow(120)
+	in.Readings[0].Date = time.Now().Add(-16 * time.Minute).UnixMilli()
+	a.set(in)
+	a.hub.RefreshAlarms() // as main does at the start: nobody is subscribed yet
+	cl, _ := a.handshake(t)
+	cl.send("40/alarm,")
+	cl.pollFor("40/alarm,")
+	cl.send(`42/alarm,["subscribe",{"accessToken":"` + parentToken + `"}]`) // no ack id: the alarm is the next event
+	if got := cl.pollFor("42/alarm,"); !strings.HasPrefix(got, `42/alarm,["alarm",{"level":1,"title":"Warning: no data for 16 min"`) {
+		t.Errorf("no data: %s", got)
+	}
+}
+
+// No new reading: time alone raises the no-data alarm, found by a ping. The
+// reading is a moment short of 15 minutes old; the next ping (300 ms) finds it.
+func TestPingsFindNoData(t *testing.T) {
+	a := newAlarmHub(t)
+	in := glucoseNow(120)
+	in.Readings[0].Date = time.Now().Add(-15*time.Minute + 150*time.Millisecond).UnixMilli()
+	a.set(in)
+	a.hub.RefreshAlarms()
+	cl, _ := a.handshake(t)
+	if got := cl.alarmSubscribed(parentToken); strings.Contains(got, "42/alarm") {
+		t.Fatalf("an alarm before 15 minutes: %s", got)
+	}
+	if got := cl.pollFor("42/alarm,"); !strings.HasPrefix(got, `42/alarm,["alarm",{"level":1,"title":"Warning: no data for 15 min"`) {
+		t.Errorf("no data: %s", got)
 	}
 }

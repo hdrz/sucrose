@@ -197,7 +197,12 @@ a.btn { color: var(--fg); text-decoration: none }
 .curves { max-width: 560px; padding-top: clamp(32px, 5vw, 52px) }
 .curves label { display: grid; grid-template-columns: 28px minmax(0, 1fr) 56px; align-items: center; gap: 10px; padding: 8px 0; border-top: 1px solid var(--grid); cursor: pointer }
 .curves label:first-of-type { border-top: 0 }
-.curves input[type=checkbox] { width: 22px; height: 22px; margin: 0; accent-color: var(--fg) }
+/* Drawn here rather than by the browser: iOS Safari tinted the native box with the
+   text colour and drew its tick light too, white on off-white in the dark theme. */
+.curves input[type=checkbox] { -webkit-appearance: none; appearance: none; width: 22px; height: 22px; margin: 0; display: grid; place-content: center; border: 2px solid var(--mute); border-radius: 6px; background: var(--bg); cursor: pointer }
+.curves input[type=checkbox]:checked { background: var(--fg); border-color: var(--fg) }
+.curves input[type=checkbox]:checked::after { content: ""; width: 6px; height: 11px; border: solid var(--bg); border-width: 0 2.5px 2.5px 0; transform: translateY(-1px) rotate(45deg) }
+.curves input[type=checkbox]:focus-visible { outline: 2px solid var(--fg); outline-offset: 2px }
 .curves input[type=color] { width: 56px; height: 40px; padding: 2px; border: 1px solid var(--mute); border-radius: 10px; background: var(--bg); cursor: pointer }
 .curves small { color: var(--mute); font-size: 14px }
 .curves .step { margin: 18px 0 }
@@ -207,6 +212,12 @@ a.btn { color: var(--fg); text-decoration: none }
 .active { padding-top: 14px; display: flex; align-items: baseline; flex-wrap: wrap; gap: 0 14px; font-size: clamp(34px, 6vw, 52px); line-height: 1.1; letter-spacing: -.025em; overflow-wrap: anywhere }
 .active strong { font-weight: 700 } .active span { color: var(--mute) } .active .changed { color: var(--insulin); font-weight: 700 }
 #activeBox .note { margin: 6px 0 } #activeEffect { max-width: 62ch }
+/* The alarms in force: urgent in the very-low colour, a warning in the low one; a snoozed one faded. */
+.alarms { display: flex; flex-direction: column; gap: 6px; margin: 8px 0 4px }
+.alarms p { margin: 0; padding: 10px 14px; border-radius: 10px; color: #fff; font-weight: 600; background: var(--low) }
+.alarms p.urgent { background: var(--very-low) }
+.alarms p.snoozed { opacity: .55 }
+.alarms p small { font-weight: 400; margin-left: 6px }
 .notice { margin-top: 12px; padding: 12px 14px; border-radius: 10px; background: var(--field); max-width: 68ch }
 .scheds { margin-top: 30px }
 .scheds h3 { margin: 0; font-size: 17px; font-weight: 650 } .scheds h3 .sub { margin-left: 8px }

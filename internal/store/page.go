@@ -7,6 +7,8 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"math"
+	"time"
 )
 
 // Ranges are the glucose range limits in mg/dL: below VeryLow is very low,
@@ -40,6 +42,59 @@ func (s *Store) Ranges() (Ranges, error) {
 // config.ranges with before and after.
 func (s *Store) SetRanges(r Ranges, who string) error {
 	return s.setConfig("ranges", r, who)
+}
+
+// Units returns the glucose unit of every page and of the alarm texts: "mgdl"
+// (the default) or "mmol". The caller checks the value before SetUnits.
+func (s *Store) Units() (string, error) {
+	u := "mgdl"
+	err := s.config("units", &u)
+	return u, err
+}
+
+// SetUnits stores the glucose unit, audited as config.units.
+func (s *Store) SetUnits(u, who string) error {
+	return s.setConfig("units", u, who)
+}
+
+// AlarmSettings say which alarms the server sends the phones (docs/design.md,
+// "Alarms"). The glucose limits are the Ranges; "stale" is no new reading for
+// 15 (warning) or 30 minutes (urgent).
+type AlarmSettings struct {
+	UrgentLow   bool `json:"urgentLow"`
+	Low         bool `json:"low"`
+	High        bool `json:"high"`
+	UrgentHigh  bool `json:"urgentHigh"`
+	StaleWarn   bool `json:"staleWarn"`
+	StaleUrgent bool `json:"staleUrgent"`
+}
+
+// DefaultAlarms: every alarm on, as Nightscout.
+var DefaultAlarms = AlarmSettings{UrgentLow: true, Low: true, High: true, UrgentHigh: true, StaleWarn: true, StaleUrgent: true}
+
+// AlarmSettings returns the alarm setting, or DefaultAlarms.
+func (s *Store) AlarmSettings() (AlarmSettings, error) {
+	a := DefaultAlarms
+	err := s.config("alarms", &a)
+	return a, err
+}
+
+// SetAlarmSettings stores the alarm setting, audited as config.alarms.
+func (s *Store) SetAlarmSettings(a AlarmSettings, who string) error {
+	return s.setConfig("alarms", a, who)
+}
+
+// LogSnooze writes one Admin log line for an alarm a phone snoozed: who, the
+// alarm's level and group, and for how many minutes. The snooze itself lives
+// in memory (internal/alarm).
+func (s *Store) LogSnooze(who string, level int, group string, d time.Duration) error {
+	b, err := json.Marshal(map[string]any{"level": level, "group": group, "minutes": int(math.Round(d.Minutes()))})
+	if err != nil {
+		return err
+	}
+	return s.inTx(func(tx *sql.Tx) error {
+		return audit(tx, who, "alarm.snooze", "", group, "", string(b))
+	})
 }
 
 // Curve is one forecast curve's setting on the Timeline.

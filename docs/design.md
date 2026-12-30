@@ -362,8 +362,10 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
   stay.
 - One menu for all pages: `web/templates/nav.html`, included by `home.html` and
   `admin.html` (2026-12-29; the two design files had kept a copy each).
-- Glucose unit (2026-12-29): chosen on the Admin page (Ranges section), kept per
-  browser for every page; the main page picks it up when shown again.
+- Glucose unit (2026-12-29; a server setting since 2026-12-30): chosen on the Admin
+  page (Ranges section), stored in the database (`config.units`, audited), the same for
+  every browser and for the alarm texts, as Nightscout's `DISPLAY_UNITS`. Changing it
+  asks first: "Units should be consistent with connected phones. Save?"
 - Views: **Timeline** (called Now until 2026-12-29; current glucose, trend, status; a pannable graph with carbs, bolus,
   SMB; 3 h – 7 d with date stepping; window figures; a list of carbs and insulin),
   **Days** (each day small on one scale, 12 at a time ending on a chosen day; a
@@ -454,6 +456,36 @@ AAPS, and the document's `srvCreated` / `subject` already say when and who.
 - Security: strict `Content-Security-Policy` (own scripts and styles only, no inline
   JavaScript or style attributes); every page, `/data`, `/status` and `/static/` need
   the login; the page writes text only, never HTML.
+
+## Alarms (maintainer, 2026-12-30)
+
+Background: `docs/alarms.md`. Decisions:
+- First version: the `/alarm` Socket.IO namespace, glucose alarms, a "no data" alarm,
+  snooze and automatic clear. Loop, pump, age and predicted-glucose alarms later.
+- Glucose alarms use the Admin ranges: below very low → urgent, below low → warning,
+  above high → warning, above very high → urgent. Saving the ranges asks first, as they
+  now set the alarms on the follower phones. While a condition lasts and is not snoozed,
+  the alarm is sent again at most every 5 minutes (about each new reading), and a
+  `clear_alarm` when it ends or gets better.
+- Each alarm can be switched off on the Admin page; all on by default (as Nightscout).
+  Stored as `config.alarms`, audited.
+- "No data": warning after 15 minutes without a reading, urgent after 30. Checked on
+  each socket ping (every 25 s), so no extra goroutine.
+- The text is built on the server in the server's unit, as Nightscout. AAPS shows only
+  the title, so the title carries the value: "Urgent LOW 52 mg/dL", "Warning: no data for
+  16 min". The message is Nightscout's: "BG Now: <value> <delta> <arrow> <unit>" plus IOB
+  and COB from a device status at most 15 minutes old.
+- Code: `internal/alarm` (Check, Tracker, Load; no HTTP, no SQL), `internal/push/alarms.go`
+  (the namespace), `config.alarms` and `config.units` in the store, the Admin card,
+  `alarms` in `/status` for the Timeline banner. A change of ranges or switches takes
+  effect with the next reading.
+- Snooze: `ack(level, group, ms)` with the length the phone sends; it silences that alarm
+  for every client and sends them `clear_alarm`. Kept in memory only (a restart forgets
+  it, as Nightscout). Any token that may read and has subscribed may snooze. Each snooze
+  writes one line to the Admin log.
+- A client that subscribes during an alarm gets it at once.
+- An Announcement treatment is also sent as `announcement` on `/alarm`.
+- The Timeline shows a banner while an alarm is active (no sound).
 
 ## License (maintainer, 2026-12-29)
 

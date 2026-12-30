@@ -1,6 +1,7 @@
 // Package push is sucrose's Socket.IO v4 server (Engine.IO protocol 4) for the
 // /storage namespace: AAPS subscribes to collections and gets every change as
-// it is committed (docs/design.md, "Push").
+// it is committed (docs/design.md, "Push"). With Config.Alarms it also serves
+// /alarm: the alarms of internal/alarm, and their snoozes (alarms.go).
 //
 // Engine.IO carries packets over two transports: HTTP long-polling (the client
 // keeps a GET open and the server answers it when there is something to send;
@@ -21,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	"sucrose/internal/alarm"
 	"sucrose/internal/auth"
 	"sucrose/internal/guard"
 	"sucrose/internal/store"
@@ -43,6 +45,14 @@ type Config struct {
 
 	// Guard delays an address after wrong tokens in subscribe; nil for none.
 	Guard *guard.Throttle
+
+	// Alarms, when set, serves the /alarm namespace; nil refuses it.
+	Alarms *alarm.Tracker
+	// AlarmInput loads what the alarms look at; it is called after a reading
+	// or device status is published, and by RefreshAlarms.
+	AlarmInput func() (alarm.Input, error)
+	// Snoozed is told of every snooze, for the Admin log; nil for none.
+	Snoozed func(subject string, level int, group string, d time.Duration)
 }
 
 const (
@@ -115,6 +125,11 @@ type session struct {
 	subscribed bool            // subscribed once: the subscribe timeout no longer applies
 	tokenHash  string          // the subscriber's token, re-checked before each push
 	subject    string
+
+	alarm        bool   // connected to the /alarm namespace
+	alarmSub     bool   // subscribed there: gets the alarms and may snooze
+	alarmToken   string // its token hash, re-checked before alarms are sent
+	alarmSubject string
 }
 
 // newID returns a random id for a session or socket.
@@ -188,6 +203,11 @@ func (h *Hub) checkLocked(s *session, now time.Time) time.Time {
 	if s.pingSent.IsZero() && !now.Before(s.lastPing.Add(c.PingInterval)) {
 		s.pingSent, s.lastPing = now, now
 		h.sendLocked(s, "2") // ping
+		// The no-data alarm grows with time alone: each ping checks it, so no
+		// timer goroutine is needed (the tracker sends nothing twice too soon).
+		if c.Alarms != nil {
+			h.sendAlarmsLocked(c.Alarms.Tick(now))
+		}
 	}
 	next := s.lastPing.Add(c.PingInterval)
 	if !s.pingSent.IsZero() {
@@ -239,6 +259,13 @@ func (h *Hub) Close() {
 // database error does not: the change is sent, as the token was valid when it
 // subscribed.
 func (h *Hub) Publish(event, collection string, doc []byte, identifier string) {
+	h.publishMu.Lock()
+	defer h.publishMu.Unlock()
+	h.publishStorage(event, collection, doc, identifier)
+	h.publishAlarms(event, collection, doc)
+}
+
+func (h *Hub) publishStorage(event, collection string, doc []byte, identifier string) {
 	var payload any
 	if event == "delete" {
 		payload = map[string]string{"colName": collection, "identifier": identifier}
@@ -253,9 +280,6 @@ func (h *Hub) Publish(event, collection string, doc []byte, identifier string) {
 		return
 	}
 	packet := "42/storage," + string(b) // Engine.IO message (4) holding a Socket.IO event (2)
-
-	h.publishMu.Lock()
-	defer h.publishMu.Unlock()
 
 	h.mu.Lock()
 	type target struct {

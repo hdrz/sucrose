@@ -10,13 +10,12 @@ const API = window.SAMPLE || {
 
 /* ---------- helpers (the same few as in sucrose.js) ---------- */
 const $ = id => document.getElementById(id);
-const store = k => { try { return localStorage.getItem(k) } catch { return null } };
-const save = (k, v) => { try { localStorage.setItem(k, v) } catch {} };
-// The glucose unit, kept in this browser for every page (the main page reads it too).
+// The glucose unit: a server setting for every browser (it also writes the alarm
+// texts), sent with /ranges.
 const MMOL = 18.0182;
 let mmol, unitName;
 const setUnit = v => { mmol = v === "mmol"; unitName = mmol ? "mmol/L" : "mg/dL" };
-setUnit(store("units"));
+setUnit("mgdl");
 const gl = v => mmol ? (v / MMOL).toFixed(1) : String(Math.round(v));
 const trim = (v, n = 2) => String(+(+v).toFixed(n));
 const h12 = new Intl.DateTimeFormat([], { hour: "numeric" }).resolvedOptions().hour12;
@@ -60,12 +59,17 @@ function labelRanges() { // the form in the chosen unit
 }
 async function showRanges() {
   labelRanges();
+  let r;
+  try { r = await API.ranges() }
+  catch (e) { $("message").textContent = `Your saved ranges could not be loaded. ${e.message}. Reload before you change anything.`; return check() }
+  setUnit(r.units); press("units", mmol ? "mmol" : "mgdl"); labelRanges();
   // Fields the server already filled in (after an error, say) are kept.
   if (ORDER.some(k => field(k).value)) return check();
-  try { fill({ ...DEFAULTS, ...await API.ranges() }) }
-  catch (e) { $("message").textContent = `Your saved ranges could not be loaded. ${e.message}. Reload before you change anything.` }
+  fill({ ...DEFAULTS, ...r });
 }
 form.addEventListener("input", check);
+// The ranges also set the alarms the phones get, so saving asks first.
+form.addEventListener("submit", e => { if (!confirm("These limits also set the alarms on the follower phones. Save?")) e.preventDefault() });
 $("defaults").addEventListener("click", () => fill(DEFAULTS));
 // The forecast curves: "Use default colors" fills them in; Save sends them.
 $("curveDefaults").addEventListener("click", () => { for (const c of $("curveForm").querySelectorAll("input[type=color]")) c.value = c.dataset.default });
@@ -187,7 +191,7 @@ function sentence(e) {
   const d = { ...(e.before || {}), ...(e.after || {}) }, n = d.name || d.subject || d.user || e.identifier || "someone", role = d.role ? ` (${d.role})` : "";
   if (VERB[e.action]) return `${VERB[e.action]} ${docName(e)}`;
   return { "user.add": `added the web user ${n}${role}`, "user.password": `changed the password of ${n}`, "user.delete": `deleted the web user ${n}`, "subject.add": `added the API user ${n}${role}`, "subject.token": `gave ${n} a new token`, "subject.delete": `deleted the API user ${n}`,
-    "secret.set": "set the v1 secret", "secret.clear": "removed the v1 secret", "key.create": "created the server key", "config.ranges": "changed the glucose ranges", "config.forecast": "changed the forecast curves" }[e.action] || `did ${e.action}`;
+    "secret.set": "set the v1 secret", "secret.clear": "removed the v1 secret", "key.create": "created the server key", "config.ranges": "changed the glucose ranges", "config.forecast": "changed the forecast curves", "config.units": "changed the glucose unit", "config.alarms": "changed the alarms", "alarm.snooze": `snoozed the ${{ 1: "", 2: "urgent " }[d.level] ?? ""}${d.group === "Time Ago" ? "no-data" : "glucose"} alarm for ${d.minutes} min` }[e.action] || `did ${e.action}`;
 }
 // A document as path → text, looking inside nested objects and JSON kept as text (profileJson and the like).
 function flat(v, path = "", out = new Map()) {
@@ -246,12 +250,10 @@ function route() {
   if (view === "profile") showProfile(); else if (view === "log") loadLog(true);
 }
 choose("tabs", v => location.hash = v);
-choose("units", v => { // values already typed are converted, not lost
-  const mg = ORDER.map(k => field(k).valueAsNumber * (mmol ? MMOL : 1));
-  setUnit(v); save("units", v); press("units", v); labelRanges();
-  ORDER.forEach((k, i) => { if (Number.isFinite(mg[i])) field(k).value = gl(mg[i]) });
-  check();
-  if (view === "log") loadLog(true); else redraw();
+// The unit is saved on the server, after a question: the phones' alarm texts use it.
+choose("units", v => {
+  if (v === (mmol ? "mmol" : "mgdl") || !confirm("Units should be consistent with connected phones. Save?")) return;
+  $("unitForm").elements.unit.value = v; $("unitForm").submit();
 });
 choose("which", v => { which = v; drawProfile() });
 choose("kind", v => { kind = v; loadLog(true) });
@@ -263,5 +265,5 @@ let lastW = innerWidth, timer;
 addEventListener("resize", () => { if (innerWidth === lastW) return; lastW = innerWidth; clearTimeout(timer); timer = setTimeout(redraw, 80) });
 
 $("sampleNote").hidden = !window.SAMPLE;
-press("units", mmol ? "mmol" : "mgdl"); showRanges(); route();
+showRanges(); route();
 })();
