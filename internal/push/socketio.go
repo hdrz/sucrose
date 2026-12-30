@@ -74,27 +74,37 @@ func (h *Hub) handleMessage(s *session, msg string) {
 	case '0': // CONNECT
 		h.mu.Lock()
 		defer h.mu.Unlock()
-		switch p.nsp {
-		case "/", "/storage":
-			if p.nsp == "/storage" {
-				s.storage = true
-			}
+		if p.nsp == "/" || p.nsp == "/storage" || (p.nsp == "/alarm" && h.cfg.Alarms != nil) {
+			s.storage = s.storage || p.nsp == "/storage"
+			s.alarm = s.alarm || p.nsp == "/alarm"
 			b, _ := json.Marshal(map[string]string{"sid": newID()})
 			h.sendLocked(s, "40"+nspPrefix(p.nsp)+string(b))
-		default: // /alarm comes later
+		} else {
 			b, _ := json.Marshal(map[string]string{"message": "Invalid namespace"})
 			h.sendLocked(s, "44"+nspPrefix(p.nsp)+string(b))
 		}
 
 	case '1': // DISCONNECT
-		if p.nsp == "/storage" {
-			h.mu.Lock()
+		h.mu.Lock()
+		switch p.nsp {
+		case "/storage":
 			s.storage = false
 			s.cols = map[string]bool{}
-			h.mu.Unlock()
+		case "/alarm":
+			s.alarm, s.alarmSub = false, false
 		}
+		h.mu.Unlock()
 
 	case '2': // EVENT: ["name", args...]
+		if p.nsp == "/alarm" {
+			h.mu.Lock()
+			on := s.alarm
+			h.mu.Unlock()
+			if on {
+				h.alarmEvent(s, p)
+			}
+			return
+		}
 		var args []json.RawMessage
 		if p.nsp != "/storage" || json.Unmarshal([]byte(p.data), &args) != nil || len(args) == 0 {
 			return
@@ -125,24 +135,9 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 		Collections json.RawMessage `json:"collections"`
 	}
 	json.Unmarshal(message, &m) // a broken message leaves m empty: bad token
-	if m.AccessToken == "" {
-		return map[string]any{"success": false, "message": msgBadToken}
-	}
-	// A wrong token counts against the address and the token's subject, as on the API.
-	key := guard.APIKey(s.client, m.AccessToken)
-	if ok, wait := h.cfg.Guard.Begin(key); !ok {
-		return map[string]any{"success": false, "message": guard.TooManyText(wait)}
-	}
-	hash := auth.TokenHash(m.AccessToken)
-	sub, err := h.cfg.Subject(hash)
-	if errors.Is(err, store.ErrNotFound) {
-		wait := h.cfg.Guard.Fail(key)
-		log.Printf("auth: failed socket subscribe from %s: bad access token (next try in %s)", s.client, wait)
-		return map[string]any{"success": false, "message": msgBadToken}
-	}
-	h.cfg.Guard.Done(key)
-	if err != nil {
-		return map[string]any{"success": false, "message": msgBadToken}
+	sub, hash, fail := h.checkToken(s, m.AccessToken)
+	if fail != "" {
+		return map[string]any{"success": false, "message": fail}
 	}
 	perms, _ := auth.RolePermissions(sub.Role)
 
@@ -173,6 +168,37 @@ func (h *Hub) subscribe(s *session, message json.RawMessage) map[string]any {
 	}
 	s.tokenHash, s.subject, s.subscribed = hash, sub.Name, true
 	return map[string]any{"success": true, "collections": subscribed}
+}
+
+// checkToken looks up the subject of an access token sent in a subscribe, and
+// returns it with the token's hash, or the answer's message when it fails. A
+// wrong token counts against the address and the token's subject, as on the API.
+func (h *Hub) checkToken(s *session, token string) (store.Subject, string, string) {
+	if token == "" {
+		return store.Subject{}, "", msgBadToken
+	}
+	key := guard.APIKey(s.client, token)
+	if ok, wait := h.cfg.Guard.Begin(key); !ok {
+		return store.Subject{}, "", guard.TooManyText(wait)
+	}
+	hash := auth.TokenHash(token)
+	sub, err := h.cfg.Subject(hash)
+	if errors.Is(err, store.ErrNotFound) {
+		wait := h.cfg.Guard.Fail(key)
+		log.Printf("auth: failed socket subscribe from %s: bad access token (next try in %s)", s.client, wait)
+		return store.Subject{}, "", msgBadToken
+	}
+	h.cfg.Guard.Done(key)
+	if err != nil {
+		return store.Subject{}, "", msgBadToken
+	}
+	return sub, hash, ""
+}
+
+// permitted tells whether sub's role may receive collection.
+func (h *Hub) permitted(sub store.Subject, collection string) bool {
+	perms, _ := auth.RolePermissions(sub.Role)
+	return auth.Permitted(perms, readPermission(collection))
 }
 
 // readPermission is what receiving a collection needs; settings may hold
