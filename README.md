@@ -21,7 +21,7 @@ sucrose is not a medical device. Check your pump or CGM app before acting on a n
 ## Screenshots
 
 All made-up demo data. The first four are from a phone, the last from a desktop
-browser. Every page has a dark theme; one is shown.
+browser. Light/Dark theme follows your system choice.
 
 <p>
   <img src="docs/screenshots/timeline-phone.png" width="200" alt="Timeline on a phone: current glucose, loop status, the last 24 hours with boluses, the basal rate and the profile in use">
