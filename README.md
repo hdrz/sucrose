@@ -203,13 +203,20 @@ Timeline shows the alarms in force as a banner. Background: [docs/alarms.md](doc
 | `sucrose backup -db FILE -dir FOLDER [-keep 14]` | a checked copy of the database, also while the server runs; the newest 14 are kept; folder and files readable by their owner only |
 | `sucrose prune -db FILE [-devicestatus-days 30] [-deleted-days 90] [-days 0]` | removes device status after 30 days and deleted documents after 90 days; `-days N` also removes entries and treatments older than N days; profiles, food and settings are kept; one log entry per run |
 
+Each backup is one complete database file, named by the server's local date and time:
+`sucrose-YYYYMMDD-HHMM.db`, for example `sucrose-20261231-0330.db`. A backup is first
+written under a hidden temporary name and renamed only once it has been checked, so a
+file with that name is always a good copy. The sample timer writes one a night to
+`/var/lib/sucrose/backups`.
+
 Copy the backups off the server yourself: sucrose makes no outgoing connections.
 
 **Restoring:**
 1. `systemctl stop sucrose`.
 2. In `/var/lib/sucrose`, move `sucrose.db` aside and remove `sucrose.db-wal` and
    `sucrose.db-shm`.
-3. Copy the backup to `sucrose.db`, owned by `sucrose`, mode 600.
+3. Copy the backup you want (say `backups/sucrose-20261231-0330.db`) to `sucrose.db`,
+   owned by `sucrose`, mode 600.
 4. `systemctl start sucrose`. The phones upload what they still have.
 
 ## Development
