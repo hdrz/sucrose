@@ -5,7 +5,7 @@
 #
 # It builds ./sucrose, writes a year of AAPS-like data ending now (the generator
 # is internal/store/demo_test.go), and adds the logins:
-#   web user  demo, password demo-sucrose-1
+#   web user  alice, password demo-sucrose-1
 #   API users phone (uploader) and parent (follower); their tokens are printed.
 # It refuses to replace an existing file unless given -f. Needs Go.
 
@@ -35,9 +35,9 @@ rm -f "$db" "$db-wal" "$db-shm"
 DEMO_DB=$db go test -count=1 -run '^TestMakeDemo$' ./internal/store/ >/dev/null
 ./sucrose apiuser add -db "$db" phone uploader
 ./sucrose apiuser add -db "$db" parent follower
-printf 'demo-sucrose-1\n' | ./sucrose webuser add -db "$db" demo
+printf 'demo-sucrose-1\n' | ./sucrose webuser add -db "$db" alice
 
 echo
 echo "Made $shown. Run, in $PWD:"
 echo "    ./sucrose serve -db $shown"
-echo "and open http://127.0.0.1:8080/ (user demo, password demo-sucrose-1)."
+echo "and open http://127.0.0.1:8080/ (user alice, password demo-sucrose-1)."

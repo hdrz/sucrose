@@ -63,7 +63,8 @@ Nightscout's admin API, `/api/v2/authorization/roles` and `/api/v2/authorization
 which needs the master's token to be an admin token. sucrose has no such API: tokens are
 made only from the server's shell (`sucrose apiuser`), which keeps the power to create
 tokens off the phones. sucrose's `follower` role already has the same rights as
-`aaps-client`, except acknowledging alarms (sucrose has no alarms yet).
+`aaps-client`, snoozing alarms included: in sucrose any token that may read and has
+subscribed to `/alarm` may snooze (`docs/alarms.md`).
 
 Supporting the QR code would mean building that admin API and letting the master's token
 create and delete tokens. It is on the roadmap as "QR set-up (later)".
