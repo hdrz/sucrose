@@ -62,6 +62,21 @@ login instead, add a web user and leave out `-dev-user`:
 ./sucrose serve -db dev.db -addr 127.0.0.1:8080
 ```
 
+## Try it with demo data
+
+```
+./make-demo.sh                          # a year of made-up data, ending now (needs Go)
+./sucrose serve -db demo.db -dev-user demo
+```
+
+Open http://127.0.0.1:8080/. The demo has the web user `demo` (password
+`demo-sucrose-1`) and the API users `phone` (uploader) and `parent` (follower), whose
+tokens the script prints. The data ends when it is made, so after about 15 minutes the
+Timeline shows a "no data" alarm: make it again with `./make-demo.sh -f`.
+
+To see the forecast (only one from the last 15 minutes is drawn): `source ./starter.sh`,
+then `./demo-forecast.sh`.
+
 ## The web page
 
 `/` shows the Timeline: the current glucose with its trend, a graph of the last
@@ -72,21 +87,6 @@ the figures of 7 to 90 days. `/admin` sets, the same for every browser: the unit
 line on the graphs), which forecast curves to draw in which colors, and which alarms
 to send; it shows the AAPS profile in use (read only; change it in AAPS) and the log
 of every change. Every page needs the login.
-
-## Alarms
-
-sucrose sends alarms to AAPS phones as Nightscout does, over its `/alarm` socket:
-urgent low, low, high and urgent high (from the ranges), no data for 15 or 30 minutes,
-and from the loop's device status: no loop run for 30 or 60 minutes, reservoir below 10
-or 5 U, pump or phone battery below 30 or 20% (the phone's not while it charges). Each
-can be switched off on the Admin page; a change applies at once. On the phone, switch on
-"notifications from Nightscout alarms" in AAPS's NSClient settings. A snooze on one
-phone silences the alarm on every phone and is written to the Admin log; the Timeline
-shows the alarms in force as a banner. Background: [docs/alarms.md](docs/alarms.md).
-
-To see the forecast with `demo.db` (its device status is days old, and only a
-forecast from the last 15 minutes is drawn): `source ./starter.sh`, then
-`./demo-forecast.sh`.
 
 ## Web users
 
@@ -151,6 +151,17 @@ one gets a warning:
 |---|---|
 | `sucrose set-secret -db FILE` | set or replace the v1 secret (type it, then Enter) |
 | `sucrose clear-secret -db FILE` | remove it |
+
+## Alarms
+
+sucrose sends alarms to AAPS phones as Nightscout does, over its `/alarm` socket:
+urgent low, low, high and urgent high (from the ranges), no data for 15 or 30 minutes,
+and from the loop's device status: no loop run for 30 or 60 minutes, reservoir below 10
+or 5 U, pump or phone battery below 30 or 20% (the phone's not while it charges). Each
+can be switched off on the Admin page; a change applies at once. On the phone, switch on
+"notifications from Nightscout alarms" in AAPS's NSClient settings. A snooze on one
+phone silences the alarm on every phone and is written to the Admin log; the Timeline
+shows the alarms in force as a banner. Background: [docs/alarms.md](docs/alarms.md).
 
 ## Run (production)
 
