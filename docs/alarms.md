@@ -1,4 +1,4 @@
-# Alarms: what supporting them would mean
+# Alarms
 
 A plain explanation (2026-12-30), from the Nightscout 15.0.9 source (`lib/api3/alarmSocket.js`,
 `lib/api3/doc/alarmsockets.md`, `lib/notifications.js`, `lib/settings.js`, `lib/plugins/`)
@@ -71,32 +71,33 @@ locally. xDrip+ as a follower has its own alarms and does not use `/alarm`.
 
 So for sucrose the **glucose alarms** are the valuable part, and they can be checked when a
 reading arrives, with no timer. The "no data" alarm matters less, as the follower can raise
-it itself; point 4 below is then a smaller question.
+it itself; how it is checked (point 4 below) is then a smaller question.
 
-## What it would mean for sucrose
+## What sucrose does
 
-1. **The `/alarm` namespace** in the push hub (`internal/push`): `subscribe`, the four
-   events, and `ack` with a shared snooze. Small: the Socket.IO server already exists for
-   `/storage`.
-2. **An alarm engine**: a new package without HTTP or SQL (like `internal/stats`). It decides
-   the level of each condition from the latest data and remembers the last emit and the
-   snooze of each alarm.
-3. **Which alarms first** (suggested): glucose, using the four limits of the Admin page
-   (very low → urgent, low → warning, high → warning, very high → urgent), and no data
-   (15 and 30 minutes). Loop, pump and age alarms later, from the device status.
-4. **The hard part, the "no data" alarm:** hard constraint 3 in `AGENTS.md` allows no other
-   background goroutines. So either
-   - (a) the maintainer approves one timer goroutine that checks once a minute (simple
-     and reliable), or
-   - (b) the check runs on each socket ping (every 25 s): no new goroutine, and it runs
-     only while a client is connected, which is when an alarm can be delivered anyway.
-5. **Admin page settings:** which alarms are on, and the snooze time.
-6. **The web page** could show the alarms too, but a browser tab cannot wake a sleeping
-   phone; the phones stay the real alarm.
-7. **Not possible:** Pushover, IFTTT and the like, as they are outgoing calls (hard
-   constraint 7).
-8. **Permissions:** the `follower` role could get "acknowledge alarms"
-   (`notifications:*:ack`), as AAPS's own client role (`aaps-client`) has; see
-   `docs/client-control.md`.
+Built on 2026-12-30 (`feature/alarms`, then `feature/alarms-2`). The decisions are in
+`docs/design.md`, "Alarms"; this is the summary.
 
-Open questions for the PR: 4 (a) or (b), which alarms first, and the Admin settings.
+1. **The `/alarm` namespace** (`internal/push/alarms.go`): `subscribe` with any token
+   that may read, the four events, and `ack`. A snooze silences that alarm for every
+   client, is kept in memory (a restart forgets it, as in Nightscout) and writes one
+   line to the Admin log.
+2. **The alarm engine**, `internal/alarm` (no HTTP, no SQL): it checks the newest data,
+   sends an alarm again at most every 5 minutes while it lasts, and a `clear_alarm` when
+   it ends or gets better.
+3. **The alarms**, each with its own switch on the Admin page, all on by default:
+   - glucose, from the Admin ranges: very low → urgent, low → warning, high → warning,
+     very high → urgent;
+   - no data: 15 minutes → warning, 30 → urgent;
+   - no loop run: 30 minutes → warning, 60 → urgent;
+   - reservoir: below 10 U → warning, below 5 U → urgent;
+   - pump and phone battery: below 30 % → warning, below 20 % → urgent (the phone's not
+     while it charges).
+4. **"No data" without a new goroutine:** it is checked on each socket ping (every
+   25 s), so it runs while a phone is connected, which is when an alarm can reach it.
+5. **The texts** are built on the server in the server's unit. AAPS shows only the
+   title, so the title carries the value: "Urgent LOW 52 mg/dL".
+6. **The web page** shows the alarms in force as a banner on the Timeline (no sound).
+7. **Not built:** site, sensor and insulin age (AAPS shows them), a predicted-glucose
+   alarm, snoozing from the web page. Never: Pushover, IFTTT and the like (outgoing
+   calls, hard constraint 7).
